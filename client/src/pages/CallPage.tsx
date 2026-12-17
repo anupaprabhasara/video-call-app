@@ -5,6 +5,7 @@ import type { CallState } from '../call/CallSession.ts'
 import { useCallSession } from '../call/useCallSession.ts'
 import { useWakeLock } from '../call/useWakeLock.ts'
 import { Loading } from '../components/Card.tsx'
+import { CornerDraggable } from '../components/CornerDraggable.tsx'
 import { CameraIcon, FlipCameraIcon, HangUpIcon, MicIcon } from '../components/Icons.tsx'
 import { InvitePanel } from '../components/InvitePanel.tsx'
 import { VideoTile } from '../components/VideoTile.tsx'
@@ -105,15 +106,17 @@ function Call() {
         <StatusOverlay state={state} peerName={peerName} onRetry={() => void session.start()} />
 
         {state.localStream && (
-          <VideoTile
-            self
-            mirrored={state.facing === 'user'}
-            className="tile-pip"
-            stream={state.localStream}
-            label="You"
-            cameraOff={!state.local.video}
-            micOff={!state.local.audio}
-          />
+          <CornerDraggable label="Your video">
+            <VideoTile
+              self
+              mirrored={state.facing === 'user'}
+              className="tile-pip"
+              stream={state.localStream}
+              label="You"
+              cameraOff={!state.local.video}
+              micOff={!state.local.audio}
+            />
+          </CornerDraggable>
         )}
       </div>
 

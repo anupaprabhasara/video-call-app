@@ -461,26 +461,78 @@ a:focus-visible {
   object-fit: cover;
 }
 
-/* Our own camera: a floating rounded tile above the control bar. */
-.tile-pip {
+/*
+ * Our own camera: a floating rounded tile in a corner, draggable (see
+ * CornerDraggable.tsx). Bottom corners sit above the control bar and top
+ * corners below the name tag; both move in when those hide.
+ */
+.call {
+  --pip-x: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  --pip-top: calc(max(1rem, env(safe-area-inset-top)) + 3.25rem);
+  --pip-bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 92px);
+}
+
+.call.controls-hidden {
+  --pip-top: max(1rem, env(safe-area-inset-top));
+  --pip-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.pip {
   position: absolute;
-  right: max(1rem, env(safe-area-inset-right));
-  bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 92px);
-  transition: bottom 0.4s var(--ease);
   width: clamp(7rem, 22vw, 15rem);
   aspect-ratio: 4 / 3;
-  border: 1px solid rgb(255 255 255 / 0.18);
-  border-radius: 22px;
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
   z-index: 2;
+  border-radius: 22px;
+  cursor: grab;
+  touch-action: none;
+  transition:
+    top 0.4s var(--ease),
+    bottom 0.4s var(--ease);
   animation: rise 0.5s var(--ease) both;
 }
 
+.pip:active {
+  cursor: grabbing;
+}
+
+.pip:focus-visible {
+  outline: 3px solid rgb(10 132 255 / 0.8);
+  outline-offset: 3px;
+}
+
+.pip-top-left {
+  top: var(--pip-top);
+  left: var(--pip-x);
+}
+
+.pip-top-right {
+  top: var(--pip-top);
+  right: var(--pip-x);
+}
+
+.pip-bottom-left {
+  bottom: var(--pip-bottom);
+  left: var(--pip-x);
+}
+
+.pip-bottom-right {
+  bottom: var(--pip-bottom);
+  right: var(--pip-x);
+}
+
 @media (orientation: portrait) {
-  .tile-pip {
+  .pip {
     width: clamp(6.5rem, 28vw, 10rem);
     aspect-ratio: 3 / 4;
   }
+}
+
+.tile-pip {
+  width: 100%;
+  height: 100%;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: inherit;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
 }
 
 .mirrored {
@@ -617,7 +669,7 @@ a:focus-visible {
   font-size: 15px;
   font-weight: 500;
   border-radius: 999px;
-  z-index: 1;
+  z-index: 3;
   animation: drop 0.45s var(--ease) both;
 }
 
@@ -681,9 +733,6 @@ a:focus-visible {
   opacity: 0;
 }
 
-.controls-hidden .tile-pip {
-  bottom: max(1.25rem, env(safe-area-inset-bottom));
-}
 
 .control {
   display: grid;
@@ -748,8 +797,8 @@ a:focus-visible {
     height: 54px;
   }
 
-  .tile-pip {
-    right: max(0.6rem, env(safe-area-inset-right));
+  .call {
+    --pip-x: max(0.6rem, env(safe-area-inset-left), env(safe-area-inset-right));
   }
 
   .card {
@@ -781,15 +830,20 @@ a:focus-visible {
     height: 27px;
   }
 
-  .tile-pip {
+  .call {
+    --pip-top: calc(max(0.6rem, env(safe-area-inset-top)) + 2.6rem);
+    --pip-bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + 66px);
+  }
+
+  .call.controls-hidden {
+    --pip-top: max(0.6rem, env(safe-area-inset-top));
+    --pip-bottom: max(0.6rem, env(safe-area-inset-bottom));
+  }
+
+  .pip {
     width: auto;
     height: 34vh;
     aspect-ratio: 4 / 3;
-    bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + 66px);
-  }
-
-  .controls-hidden .tile-pip {
-    bottom: max(0.6rem, env(safe-area-inset-bottom));
   }
 
   .tile-remote .tile-label {
@@ -853,14 +907,14 @@ a:focus-visible {
   .card,
   .overlay-card,
   .banner,
-  .tile-pip {
+  .pip {
     animation: none;
   }
 
   .button,
   .control,
   .controls,
-  .tile-pip,
+  .pip,
   .tile-label {
     transition: none;
   }
