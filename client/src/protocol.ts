@@ -1,4 +1,4 @@
-// API and WebSocket message types. A copy lives in server/src/protocol.ts: keep the two in sync.
+// API and WebSocket message types. Copies live in server/src/protocol.ts and mobile/src/protocol.ts: keep all three in sync.
 
 export type Role = 'host' | 'guest'
 

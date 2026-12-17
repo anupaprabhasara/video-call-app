@@ -6,16 +6,17 @@ Two-person, peer-to-peer video calling with WebRTC.
 - The host creates a single-use invite link for one guest.
 - Media flows directly between the two browsers; the server only does login, invites and signaling.
 
-The repo holds two independent projects. Each has its own `package.json` and `package-lock.json`,
+The repo holds three independent projects. Each has its own `package.json` and `package-lock.json`,
 and neither imports from the other, so each can be deployed on its own.
 
 | Folder    | What                                                      | Deployed to |
 | --------- | --------------------------------------------------------- | ----------- |
 | `client/` | React 19 + Vite 8 frontend (static files)                 | Vercel      |
 | `server/` | Node.js 24+ / Express 5 / `ws` API + WebSocket signaling  | Render      |
+| `mobile/` | Expo SDK 58 (React Native) app for Android and iOS        | EAS Build   |
 
-`server/src/protocol.ts` and `client/src/protocol.ts` are the same file (API and message types).
-If you change one, copy it to the other.
+`server/src/protocol.ts`, `client/src/protocol.ts` and `mobile/src/protocol.ts` are the same file
+(API and message types). If you change one, copy it to the others.
 
 ## Run locally
 
@@ -104,6 +105,46 @@ For example, on [cron-job.org](https://cron-job.org): **Create cronjob** → pas
 
 Render's free plan includes 750 instance hours a month, enough for one service running all
 month. A deploy still restarts the server and ends a call in progress.
+
+## Mobile app (Android and iOS)
+
+`mobile/` is the same app for phones: the same screens and Liquid Glass look, the draggable
+self-view, camera flip, mute and camera toggles. It talks to the same backend, and the invite
+links it creates point to the web app (`https://call.anupa.lk/join/…`), so a guest can join from
+a browser or from the app (paste the link on the start screen, or open it on Android).
+
+Settings are in `mobile/src/config.ts`. Override them at build time with `EXPO_PUBLIC_API_URL`
+and `EXPO_PUBLIC_WEB_URL`. Native apps send no browser `Origin`, so `CORS_ORIGINS` needs no
+entry for them.
+
+### Build the Android APK (EAS, in the cloud)
+
+Needs a free Expo account. No Android Studio is needed.
+
+```sh
+cd mobile
+npm ci
+npx eas-cli@latest login                                    # once
+npx eas-cli@latest build -p android --profile preview      # builds an installable .apk
+```
+
+On the first build, accept creating the EAS project and generating a new Android keystore.
+EAS keeps the keystore, so later builds update the installed app. When the build finishes, the CLI
+prints a link and a QR code to download the `.apk`. On the phone, allow installing from that
+source, then open it.
+
+For Google Play use `--profile production`, which builds an `.aab`.
+
+### iOS
+
+`npx eas-cli@latest build -p ios --profile preview` needs a paid Apple Developer account,
+and the iPhone must be registered with `npx eas-cli@latest device:create` first.
+
+### Develop
+
+The app uses native modules (WebRTC), so it does not run in Expo Go. Use a development build,
+or `npx expo run:android` with Android Studio installed. Check changes with
+`npm run typecheck`, `npm run lint` and `npx expo-doctor`.
 
 ## Troubleshooting
 
