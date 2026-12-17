@@ -74,7 +74,8 @@ Vercel → **Add New → Project** → import this repository and set **Root Dir
 `client/vercel.json` already sets the install/build commands, output folder, page routing and
 security headers.
 
-Add the environment variable `VITE_API_URL` = your Render URL (no trailing slash), then deploy.
+Add the environment variable `VITE_API_URL` = your Render URL, then deploy. The build stops with
+an error if it is missing or has a path.
 
 ### 3. Connect them
 
@@ -87,6 +88,32 @@ Set `CORS_ORIGINS` on Render to your exact Vercel URL (comma-separate several). 
 - A backend deploy or restart ends a call in progress.
 - Without a TURN server, roughly 10–20% of calls on strict networks may fail to connect. Set the
   `TURN_*` variables (see `server/.env.example`) if you run one.
+
+### Keep the Render server awake (optional)
+
+The free plan sleeps after 15 minutes without requests. A free cron service can call the
+keep-alive endpoint so it stays awake:
+
+- **URL:** `https://video-call-app-mz7v.onrender.com/api/ping` (method `GET`)
+- **Schedule:** every 10 minutes (`*/10 * * * *`)
+- **Response:** `{"ok":true,"uptimeSeconds":1234,"time":"…"}`. If `uptimeSeconds` keeps resetting,
+  the server is still being restarted.
+
+For example, on [cron-job.org](https://cron-job.org): **Create cronjob** → paste the URL → every
+10 minutes → save. UptimeRobot (HTTP monitor, 5-minute interval) works the same way.
+
+Render's free plan includes 750 instance hours a month, enough for one service running all
+month. A deploy still restarts the server and ends a call in progress.
+
+## Troubleshooting
+
+- **"Can't reach the server"** in the app: open the Render logs. A line like
+  `CORS: blocked requests from https://….vercel.app` names the exact value to put in
+  `CORS_ORIGINS`. The browser console (F12) also logs the failing URL.
+- **Vercel build fails with `VITE_API_URL is not set`** (or "without a path"): set it to the
+  Render URL only, e.g. `https://video-call-app-mz7v.onrender.com`, and redeploy.
+- **Render startup log** lists the allowed frontends (`Frontends allowed (CORS_ORIGINS): …`)
+  and warns when no STUN/TURN servers are configured.
 
 ## Configuration
 

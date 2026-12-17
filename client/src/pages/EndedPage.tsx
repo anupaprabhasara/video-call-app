@@ -1,7 +1,8 @@
 import { Link, useSearchParams } from 'react-router'
+import type { EndReason } from '../call/CallSession.ts'
 import { Card } from '../components/Card.tsx'
 
-const MESSAGES: Record<string, { title: string; text: string }> = {
+const MESSAGES: Record<EndReason, { title: string; text: string }> = {
   left: { title: 'You left the call', text: 'Thanks for calling.' },
   'host-ended': { title: 'The call has ended', text: 'The host ended the call.' },
   replaced: {
@@ -16,7 +17,7 @@ const MESSAGES: Record<string, { title: string; text: string }> = {
 
 export function EndedPage() {
   const [params] = useSearchParams()
-  const message = MESSAGES[params.get('reason') ?? ''] ?? MESSAGES.removed
+  const message = MESSAGES[params.get('reason') as EndReason] ?? MESSAGES.removed
 
   return (
     <Card title={message.title}>

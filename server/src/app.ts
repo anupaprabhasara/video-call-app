@@ -20,8 +20,8 @@ export function createApp(config: Config, log: (message: string) => void = () =>
     log,
   })
 
-  const server = createServer(createHttpApp(room, config))
-  const signaling = attachSignaling(server, room, config.allowedOrigins)
+  const server = createServer(createHttpApp(room, config, log))
+  const signaling = attachSignaling(server, room, config.allowedOrigins, log)
 
   return {
     server,

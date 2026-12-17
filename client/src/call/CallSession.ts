@@ -115,7 +115,7 @@ export class CallSession {
     const generation = ++this.#generation
     this.#destroyed = false
     this.#leaving = false
-    this.#set({ ...initialCallState })
+    this.#set(initialCallState)
     const stream = await this.#getMedia()
     if (!stream) return
     if (generation !== this.#generation || this.#destroyed) {
@@ -284,7 +284,6 @@ export class CallSession {
             if (this.#state.status !== 'connected') this.#set({ status: 'connecting' })
             return
         }
-        return
 
       case 'peer-ready':
         this.#newPeerConnection()
@@ -442,11 +441,8 @@ export class CallSession {
     if (this.#reconnectTimer) clearTimeout(this.#reconnectTimer)
     this.#reconnectTimer = null
     this.#closePeerConnection()
-    if (this.#ws) {
-      const ws = this.#ws
-      this.#ws = null
-      ws.close(1000, 'bye')
-    }
+    this.#ws?.close(1000, 'bye')
+    this.#ws = null
     if (this.#state.localStream) stopStream(this.#state.localStream)
   }
 }

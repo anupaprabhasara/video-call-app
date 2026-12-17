@@ -12,27 +12,18 @@ import type {
 import { rateLimit } from './rateLimit.ts'
 import type { Room } from './room.ts'
 
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data:",
-  "media-src 'self' blob: mediastream:",
-  "connect-src 'self'", // includes ws(s):// to this host
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join('; ')
-
-export function createHttpApp(room: Room, config: Config): express.Express {
+export function createHttpApp(
+  room: Room,
+  config: Config,
+  log: (message: string) => void,
+): express.Express {
   const app = express()
   app.set('trust proxy', config.trustProxy)
   app.disable('x-powered-by')
   app.use(securityHeaders)
 
   const api = express.Router()
-  api.use(cors(config.allowedOrigins))
+  api.use(cors(config.allowedOrigins, log))
   api.use(express.json({ limit: '10kb' }))
   api.use((_req, res, next) => {
     // Sessions and invite tokens must never be stored by browsers or proxies.
@@ -43,6 +34,17 @@ export function createHttpApp(room: Room, config: Config): express.Express {
 
   api.get('/health', (_req, res) => {
     res.json({ ok: true })
+  })
+
+  // Keep-alive for cron services (cron-job.org, UptimeRobot, ...): Render's free
+  // plan sleeps after 15 minutes without requests. Cheap, no auth, no logging.
+  // uptimeSeconds resetting to a small number means the server restarted.
+  api.get('/ping', (_req, res) => {
+    res.json({
+      ok: true,
+      uptimeSeconds: Math.round(process.uptime()),
+      time: new Date().toISOString(),
+    })
   })
 
   api.get('/session', (req, res) => {
@@ -97,35 +99,27 @@ export function createHttpApp(room: Room, config: Config): express.Express {
     res.status(204).end()
   })
 
-  api.use((_req, res) => {
+  app.use('/api', api)
+  app.use((_req, res) => {
     fail(res, 404, 'not_found')
   })
-
-  app.use('/api', api)
-
   app.use(errorHandler)
   return app
 }
 
 /**
- * Last-resort handler: malformed JSON, oversized bodies.
- * Never sends stack traces; API callers always get the usual JSON error shape.
+ * Last-resort handler (malformed JSON, oversized bodies, bugs). Never sends a
+ * stack trace: callers always get the usual JSON error shape.
  */
-function errorHandler(error: unknown, req: Request, res: Response, next: NextFunction): void {
+function errorHandler(error: unknown, _req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) return next(error)
   const status = (error as { status?: number }).status
-  const clientError = typeof status === 'number' && status >= 400 && status < 500
-  if (!clientError) console.error(error)
-
-  const code = clientError ? status : 500
-  if (req.path.startsWith('/api/')) {
-    fail(res, code, code === 404 ? 'not_found' : 'bad_request')
-  } else {
-    res
-      .status(code)
-      .type('text')
-      .send(code === 404 ? 'Not found' : 'Error')
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    fail(res, status, 'bad_request')
+    return
   }
+  console.error(error)
+  fail(res, 500, 'bad_request')
 }
 
 /** The session token from `Authorization: Bearer <token>`. */
@@ -138,7 +132,8 @@ function sessionOf(req: Request): string | undefined {
  * Lets the listed frontends (e.g. on Vercel) call the API from another domain.
  * No cookies are involved, so credentials mode is not needed.
  */
-function cors(allowedOrigins: string[]) {
+function cors(allowedOrigins: string[], log: (message: string) => void) {
+  const reported = new Set<string>()
   return (req: Request, res: Response, next: NextFunction): void => {
     const origin = req.headers.origin
     if (origin && allowedOrigins.includes(origin)) {
@@ -146,6 +141,10 @@ function cors(allowedOrigins: string[]) {
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST')
       res.setHeader('Access-Control-Max-Age', '600')
+    } else if (origin && !reported.has(origin) && reported.size < 50) {
+      // The browser will block this frontend. Say so once, with the fix.
+      reported.add(origin)
+      log(`CORS: blocked requests from ${origin}. Add it to CORS_ORIGINS if it is your frontend.`)
     }
     res.append('Vary', 'Origin')
     if (req.method === 'OPTIONS') {
@@ -160,12 +159,10 @@ function fail(res: Response, status: number, error: ApiErrorCode) {
   return res.status(status).json({ error } satisfies ApiError)
 }
 
+/** JSON-only API: nothing here may be rendered as a page or framed. */
 function securityHeaders(_req: Request, res: Response, next: NextFunction): void {
-  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
   res.setHeader('X-Content-Type-Options', 'nosniff')
-  res.setHeader('X-Frame-Options', 'DENY')
-  // Invite tokens are in URLs: never leak them to other sites through the Referer header.
   res.setHeader('Referrer-Policy', 'no-referrer')
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()')
   next()
 }

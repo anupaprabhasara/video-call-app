@@ -14,6 +14,7 @@ export function attachSignaling(
   server: Server,
   room: Room,
   allowedOrigins: string[],
+  log: (message: string) => void,
 ): { close(): void } {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
   const alive = new WeakMap<WebSocket, boolean>()
@@ -21,6 +22,7 @@ export function attachSignaling(
   server.on('upgrade', (req, socket, head) => {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
     if (path !== '/ws' || !isAllowedOrigin(req, allowedOrigins)) {
+      if (path === '/ws') log(`WebSocket: refused origin ${req.headers.origin}. Check CORS_ORIGINS.`)
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
@@ -88,7 +90,7 @@ export function attachSignaling(
 }
 
 /**
- * Same-origin connections, plus the configured frontends (e.g. on Vercel).
+ * The configured frontends (e.g. on Vercel), plus same-origin connections.
  * A browser always sends Origin; a client without one cannot be a web page.
  */
 function isAllowedOrigin(req: IncomingMessage, allowedOrigins: string[]): boolean {

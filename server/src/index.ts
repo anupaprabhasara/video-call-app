@@ -22,6 +22,11 @@ const app = createApp(config, log)
 
 app.server.listen(config.port, () => {
   log(`Server listening on http://localhost:${config.port}`)
+  log(
+    config.allowedOrigins.length
+      ? `Frontends allowed (CORS_ORIGINS): ${config.allowedOrigins.join(', ')}`
+      : 'CORS_ORIGINS is empty: only the local Vite dev server can use this backend.',
+  )
   if (config.iceServers.length === 0) {
     log('No STUN/TURN configured: calls will connect on localhost and the same network only.')
   }

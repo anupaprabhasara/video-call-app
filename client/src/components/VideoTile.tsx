@@ -38,7 +38,6 @@ export function VideoTile({
 
   return (
     <div className={`tile ${className}`}>
-      {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- live camera feed, no captions exist */}
       <video
         ref={videoRef}
         autoPlay
@@ -46,7 +45,6 @@ export function VideoTile({
         muted={self}
         className={self ? 'mirrored' : undefined}
         hidden={!showVideo}
-        data-testid={self ? 'local-video' : 'remote-video'}
       />
       {!showVideo && (
         <div className="tile-placeholder">
