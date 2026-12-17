@@ -54,19 +54,22 @@ export function VideoTile({
           {cameraOff && <p>Camera is off</p>}
         </div>
       )}
-      <div className="tile-label">
-        {micOff && (
-          <span className="muted-badge" title="Microphone off">
-            <MicIcon off />
-          </span>
-        )}
-        {cameraOff && stream && (
-          <span className="muted-badge" title="Camera off">
-            <CameraIcon off />
-          </span>
-        )}
-        {label}
-      </div>
+      {/* No name tag before anyone is there */}
+      {stream && (
+        <div className="tile-label">
+          {micOff && (
+            <span className="muted-badge" title="Microphone off">
+              <MicIcon off />
+            </span>
+          )}
+          {cameraOff && (
+            <span className="muted-badge" title="Camera off">
+              <CameraIcon off />
+            </span>
+          )}
+          {label}
+        </div>
+      )}
       {blocked && (
         <button
           type="button"

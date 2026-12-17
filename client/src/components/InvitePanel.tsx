@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiRequestError } from '../api.ts'
-import { CopyIcon } from './Icons.tsx'
+import { CopyIcon, ShareIcon } from './Icons.tsx'
 
 interface Invite {
   url: string
   expiresAt: number
 }
+
+/** The system share sheet (iOS, Android, some desktops): Messages, Mail, WhatsApp, ... */
+const canShare = typeof navigator.share === 'function'
 
 /** Host only: create a single-use invite link and copy it. */
 export function InvitePanel() {
@@ -56,6 +59,16 @@ export function InvitePanel() {
     }
   }
 
+  async function share() {
+    if (!invite) return
+    try {
+      await navigator.share({ title: 'Video call invite', url: invite.url })
+    } catch (e) {
+      // Closing the share sheet is not an error; anything else falls back to copying.
+      if ((e as DOMException).name !== 'AbortError') await copy()
+    }
+  }
+
   return (
     <div className="invite-panel">
       <h2>Invite someone</h2>
@@ -80,9 +93,20 @@ export function InvitePanel() {
               aria-label="Invite link"
               onFocus={(e) => e.currentTarget.select()}
             />
-            <button type="button" className="button primary" onClick={copy}>
-              <CopyIcon /> {copied ? 'Copied!' : 'Copy'}
-            </button>
+            <div className="invite-actions">
+              {canShare && (
+                <button type="button" className="button primary" onClick={share}>
+                  <ShareIcon /> Share
+                </button>
+              )}
+              <button
+                type="button"
+                className={`button ${canShare ? '' : 'primary'}`}
+                onClick={copy}
+              >
+                <CopyIcon /> {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
           <p className="hint">
             Single use · expires at{' '}

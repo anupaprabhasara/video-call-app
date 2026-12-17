@@ -39,13 +39,34 @@ export function CameraIcon({ off }: { off?: boolean }) {
   )
 }
 
-export function LeaveIcon() {
+/** A phone handset lying down: hang up. */
+export function HangUpIcon() {
   return (
-    <Icon>
-      <path d="M10 17l-5-5 5-5" />
-      <path d="M5 12h11" />
-      <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+    <Icon fill="currentColor" stroke="none">
+      <path d="M2.3 12.4c5.4-4.5 14-4.5 19.4 0 .6.5.7 1.5.1 2.1l-1.6 1.7c-.5.5-1.3.6-1.9.2l-2.3-1.5c-.5-.3-.7-.8-.6-1.4l.3-1.6c-2.4-.9-5-.9-7.4 0l.3 1.6c.1.6-.1 1.1-.6 1.4l-2.3 1.5c-.6.4-1.4.3-1.9-.2l-1.6-1.7c-.6-.6-.5-1.6.1-2.1z" />
     </Icon>
+  )
+}
+
+export function ShareIcon() {
+  return (
+    <Icon width="18" height="18">
+      <path d="M12 3v12" />
+      <path d="M8 7l4-4 4 4" />
+      <path d="M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2" />
+    </Icon>
+  )
+}
+
+/** The app's icon: a white camera on a blue rounded square. */
+export function AppGlyph() {
+  return (
+    <span className="app-glyph" aria-hidden="true">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor">
+        <rect x="1.5" y="6" width="14" height="12" rx="3.2" />
+        <path d="M17 10.3l4.3-2.7c.5-.3 1.2.1 1.2.7v7.4c0 .6-.7 1-1.2.7L17 13.7z" />
+      </svg>
+    </span>
   )
 }
 

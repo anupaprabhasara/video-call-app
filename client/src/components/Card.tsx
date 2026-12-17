@@ -1,10 +1,12 @@
 import { type ReactNode, useEffect, useState } from 'react'
+import { AppGlyph } from './Icons.tsx'
 
 /** Centered panel used by every page except the call itself. */
 export function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="page">
       <section className="card">
+        <AppGlyph />
         <h1>{title}</h1>
         {children}
       </section>

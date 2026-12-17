@@ -4,7 +4,7 @@ import { api } from '../api.ts'
 import type { CallState } from '../call/CallSession.ts'
 import { useCallSession } from '../call/useCallSession.ts'
 import { Loading } from '../components/Card.tsx'
-import { CameraIcon, LeaveIcon, MicIcon } from '../components/Icons.tsx'
+import { CameraIcon, HangUpIcon, MicIcon } from '../components/Icons.tsx'
 import { InvitePanel } from '../components/InvitePanel.tsx'
 import { VideoTile } from '../components/VideoTile.tsx'
 import { useLoad } from '../useLoad.ts'
@@ -77,9 +77,10 @@ function Call() {
           onClick={() => session.toggleAudio()}
           disabled={!state.localStream}
           aria-pressed={!state.local.audio}
+          title={state.local.audio ? 'Mute' : 'Unmute'}
         >
           <MicIcon off={!state.local.audio} />
-          <span>{state.local.audio ? 'Mute' : 'Unmute'}</span>
+          <span className="sr-only">{state.local.audio ? 'Mute' : 'Unmute'}</span>
         </button>
         <button
           type="button"
@@ -87,13 +88,20 @@ function Call() {
           onClick={() => session.toggleVideo()}
           disabled={!state.localStream?.getVideoTracks().length}
           aria-pressed={!state.local.video}
+          title={state.local.video ? 'Stop video' : 'Start video'}
         >
           <CameraIcon off={!state.local.video} />
-          <span>{state.local.video ? 'Stop video' : 'Start video'}</span>
+          <span className="sr-only">{state.local.video ? 'Stop video' : 'Start video'}</span>
         </button>
-        <button type="button" className="control leave" onClick={leave} disabled={leaving}>
-          <LeaveIcon />
-          <span>{isHost ? 'End call' : 'Leave'}</span>
+        <button
+          type="button"
+          className="control leave"
+          onClick={leave}
+          disabled={leaving}
+          title={isHost ? 'End call' : 'Leave'}
+        >
+          <HangUpIcon />
+          <span className="sr-only">{isHost ? 'End call' : 'Leave'}</span>
         </button>
       </nav>
     </main>
