@@ -18,7 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
-    "prepare": "husky",
+    "prepare": "husky || true",
     "test:e2e": "playwright test",
     "test:e2e:prod": "E2E_TARGET=prod playwright test",
     "test:e2e:split": "E2E_TARGET=split playwright test"

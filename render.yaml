@@ -9,9 +9,9 @@ services:
     plan: free # free instances sleep after 15 min idle; "starter" stays awake
     # Call state lives in memory in one process: never run more than one instance.
     numInstances: 1
-    # Backend only: Node runs the TypeScript directly, so there is nothing to build.
-    # Do not set NODE_ENV here; the start script sets it.
-    buildCommand: npm ci
+    # Backend only: Node runs the TypeScript directly, so there is nothing to build,
+    # and only the runtime dependencies (express, ws) are installed.
+    buildCommand: npm ci --omit=dev
     startCommand: npm run start -w server
     healthCheckPath: /api/health
     autoDeploy: true # note: every deploy restarts the server and ends a call in progress
