@@ -1,0 +1,26 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# In Render: New → Blueprint → pick this repository. You will be asked for HOST_PASSWORD.
+services:
+  - type: web
+    name: video-call-app
+    runtime: node
+    plan: free # free instances sleep after 15 min idle; "starter" stays awake
+    # Call state lives in memory in one process: never run more than one instance.
+    numInstances: 1
+    # Do not set NODE_ENV here: `npm ci` would skip the build tools. The start script sets it.
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -w server
+    healthCheckPath: /api/health
+    autoDeploy: true # note: every deploy restarts the server and ends a call in progress
+    envVars:
+      - key: NODE_VERSION
+        value: '26'
+      - key: HOST_PASSWORD
+        sync: false # entered in the Render dashboard, never stored in git
+      - key: TRUST_PROXY
+        value: 'true' # Render's proxy is in front: needed for HTTPS detection and rate limiting
+      # Google's public STUN servers let browsers on different networks find each other.
+      # They only see IP addresses, never audio or video. Without TURN, roughly 10–20% of
+      # calls on strict networks (some offices and mobile carriers) may fail to connect.
+      - key: STUN_URLS
+        value: stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302

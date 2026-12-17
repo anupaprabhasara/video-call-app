@@ -1,0 +1,34 @@
+import { createApp } from './app.ts'
+import { type Config, loadConfig } from './config.ts'
+
+const log = (message: string) => console.log(`[${new Date().toLocaleTimeString()}] ${message}`)
+
+function fatal(message: string): never {
+  console.error(`Cannot start: ${message}`)
+  process.exit(1)
+}
+
+let config: Config
+try {
+  config = loadConfig()
+} catch (error) {
+  fatal((error as Error).message)
+}
+if (!config.hostPassword || config.hostPassword === 'change-me') {
+  fatal('set HOST_PASSWORD in server/.env (copy server/.env.example and choose a password).')
+}
+
+const app = createApp(config, log)
+
+app.server.listen(config.port, () => {
+  log(`Server listening on http://localhost:${config.port}`)
+  if (config.iceServers.length === 0) {
+    log('No STUN/TURN configured: calls will connect on localhost and the same network only.')
+  }
+})
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    void app.close().then(() => process.exit(0))
+  })
+}

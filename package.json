@@ -1,0 +1,40 @@
+{
+  "name": "video-call-app",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "typecheck": "npm run typecheck -w server && tsc -b client && tsc -p tsconfig.json",
+    "lint": "oxlint",
+    "start": "npm run build && npm run start -w server",
+    "stop": "node scripts/stop.mjs",
+    "lint:fix": "oxlint --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "prepare": "husky",
+    "test:e2e": "playwright test",
+    "test:e2e:prod": "E2E_TARGET=prod playwright test"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@playwright/test": "^1.66.0",
+    "concurrently": "^10.1.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "oxlint": "^1.98.0",
+    "prettier": "^3.10.3",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  }
+}

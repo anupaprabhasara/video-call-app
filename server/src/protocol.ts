@@ -1,0 +1,93 @@
+// Types shared by the server and the client (the client imports them with `import type`).
+
+export type Role = 'host' | 'guest'
+
+/** RTCIceServer-compatible shape, so the browser can use it directly. */
+export interface IceServer {
+  urls: string | string[]
+  username?: string
+  credential?: string
+}
+
+// ---------------------------------------------------------------------------
+// HTTP API
+// ---------------------------------------------------------------------------
+
+/** GET /api/session */
+export interface SessionResponse {
+  /** Your role if your session cookie is valid, otherwise null. */
+  role: Role | null
+  /** True when nobody holds the host slot, i.e. a visitor may log in. */
+  hostSlotFree: boolean
+}
+
+/** POST /api/login and POST /api/join */
+export interface RoleResponse {
+  role: Role
+}
+
+/** POST /api/invite */
+export interface InviteResponse {
+  token: string
+  /** Epoch milliseconds. */
+  expiresAt: number
+}
+
+/** GET /api/invite/:token */
+export interface InviteCheckResponse {
+  valid: boolean
+  reason?: ApiErrorCode
+}
+
+export type ApiErrorCode =
+  | 'invalid_password'
+  | 'capacity_full'
+  | 'invalid_invite'
+  | 'not_host'
+  | 'not_in_call'
+  | 'too_many_attempts'
+  | 'bad_request'
+  | 'not_found'
+
+export interface ApiError {
+  error: ApiErrorCode
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket (/ws)
+// ---------------------------------------------------------------------------
+
+/**
+ * WebRTC signaling payload relayed between the two browsers. The server checks
+ * its shape (see signaling.ts) but never interprets the SDP or ICE contents.
+ */
+export type SignalData =
+  | { kind: 'description'; description: { type: 'offer' | 'answer'; sdp: string } }
+  | { kind: 'candidate'; candidate: Record<string, unknown> }
+  | { kind: 'media'; audio: boolean; video: boolean }
+
+/** Where the other person is, as of the moment we (re)connected. */
+export type PeerPresence = 'absent' | 'connected' | 'disconnected'
+
+export type ServerMessage =
+  /** Sent right after connecting. If the peer is connected, `peer-ready` follows. */
+  | { type: 'welcome'; role: Role; iceServers: IceServer[]; peer: PeerPresence }
+  /** Both people are connected: (re)build the peer connection. The host makes the offer. */
+  | { type: 'peer-ready' }
+  /** The other person's connection dropped; their slot is held for the grace period. */
+  | { type: 'peer-disconnected' }
+  /** The other person left (or their grace period ran out). Host only. */
+  | { type: 'peer-left' }
+  | { type: 'signal'; data: SignalData }
+
+export type ClientMessage = { type: 'signal'; data: SignalData }
+
+/** WebSocket close codes the server uses (4000–4999 is the application range). */
+export const CloseCode = {
+  /** The host ended the session. */
+  SessionEnded: 4000,
+  /** The same session connected from another tab. */
+  Replaced: 4001,
+  /** No valid session: never joined, left, or the slot was released. */
+  NotInCall: 4003,
+} as const
