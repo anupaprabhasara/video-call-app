@@ -4,8 +4,10 @@ import { CameraIcon, MicIcon } from './Icons.tsx'
 interface VideoTileProps {
   stream: MediaStream | null
   label: string
-  /** Our own preview: muted (no echo) and mirrored like a mirror. */
+  /** Our own preview: muted, so we do not hear ourselves. */
   self?: boolean
+  /** Flip horizontally, like a mirror (front camera only). */
+  mirrored?: boolean
   cameraOff?: boolean
   micOff?: boolean
   className?: string
@@ -15,6 +17,7 @@ export function VideoTile({
   stream,
   label,
   self = false,
+  mirrored = false,
   cameraOff = false,
   micOff = false,
   className = '',
@@ -34,6 +37,18 @@ export function VideoTile({
     )
   }, [stream])
 
+  // Phones pause video when the browser goes to the background; resume on return.
+  useEffect(() => {
+    const resume = () => {
+      const video = videoRef.current
+      if (document.visibilityState === 'visible' && video?.srcObject && video.paused) {
+        video.play().catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [])
+
   const showVideo = stream !== null && !cameraOff
 
   return (
@@ -43,7 +58,7 @@ export function VideoTile({
         autoPlay
         playsInline
         muted={self}
-        className={self ? 'mirrored' : undefined}
+        className={mirrored ? 'mirrored' : undefined}
         hidden={!showVideo}
       />
       {!showVideo && (
@@ -78,7 +93,7 @@ export function VideoTile({
             void videoRef.current?.play().then(() => setBlocked(false))
           }}
         >
-          Click to turn on sound
+          Tap to turn on sound
         </button>
       )}
     </div>

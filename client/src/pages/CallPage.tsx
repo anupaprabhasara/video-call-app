@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react'
+import { type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { api } from '../api.ts'
 import type { CallState } from '../call/CallSession.ts'
 import { useCallSession } from '../call/useCallSession.ts'
+import { useWakeLock } from '../call/useWakeLock.ts'
 import { Loading } from '../components/Card.tsx'
-import { CameraIcon, HangUpIcon, MicIcon } from '../components/Icons.tsx'
+import { CameraIcon, FlipCameraIcon, HangUpIcon, MicIcon } from '../components/Icons.tsx'
 import { InvitePanel } from '../components/InvitePanel.tsx'
 import { VideoTile } from '../components/VideoTile.tsx'
 import { useLoad } from '../useLoad.ts'
+
+/** Controls fade out after this long during a connected call, like the iOS call screen. */
+const CONTROLS_HIDE_MS = 4_000
 
 /** Checks the session first, so people who are not in the call never get a camera prompt. */
 export function CallPage() {
@@ -21,10 +25,46 @@ function Call() {
   const { session, state } = useCallSession()
   const navigate = useNavigate()
   const [leaving, setLeaving] = useState(false)
+  useWakeLock(!state.ended)
 
   useEffect(() => {
     if (state.ended) void navigate(`/ended?reason=${state.ended}`, { replace: true })
   }, [state.ended, navigate])
+
+  // Controls hide themselves while the call is connected, so the video fills
+  // the screen; a tap, mouse move or key press brings them back.
+  const autoHide = state.status === 'connected' && !state.mediaError
+  const [controlsShown, setControlsShown] = useState(true)
+  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const showControls = useCallback(() => {
+    setControlsShown(true)
+    clearTimeout(hideTimer.current)
+    if (autoHide) hideTimer.current = setTimeout(() => setControlsShown(false), CONTROLS_HIDE_MS)
+  }, [autoHide])
+  useEffect(() => {
+    showControls()
+    return () => clearTimeout(hideTimer.current)
+  }, [showControls])
+
+  // Double tap: fill the screen with the other person's video, or fit all of it.
+  const [fill, setFill] = useState(false)
+  const lastTap = useRef(0)
+
+  function onStageTap(event: SyntheticEvent) {
+    if ((event.target as Element).closest('button, a, input')) return
+    if (event.timeStamp - lastTap.current < 300) {
+      lastTap.current = 0
+      setFill((value) => !value)
+      return
+    }
+    lastTap.current = event.timeStamp
+    if (controlsShown && autoHide) {
+      clearTimeout(hideTimer.current)
+      setControlsShown(false)
+    } else {
+      showControls()
+    }
+  }
 
   const isHost = state.role === 'host'
   const peerName = isHost ? 'Guest' : 'Host'
@@ -46,10 +86,16 @@ function Call() {
   }
 
   return (
-    <main className="call">
-      <div className="stage">
+    <main
+      className={`call ${controlsShown ? '' : 'controls-hidden'}`}
+      onPointerMove={(e) => e.pointerType === 'mouse' && showControls()}
+      onKeyDown={showControls}
+      onFocus={showControls}
+    >
+      {/* Tap the video: show or hide the controls. Double tap: fill or fit the video. */}
+      <div className="stage" onClick={onStageTap}>
         <VideoTile
-          className="tile-remote"
+          className={`tile-remote ${fill ? 'fill' : ''}`}
           stream={state.remoteStream}
           label={peerName}
           cameraOff={state.remoteStream !== null && !state.peer.video}
@@ -61,6 +107,7 @@ function Call() {
         {state.localStream && (
           <VideoTile
             self
+            mirrored={state.facing === 'user'}
             className="tile-pip"
             stream={state.localStream}
             label="You"
@@ -93,6 +140,18 @@ function Call() {
           <CameraIcon off={!state.local.video} />
           <span className="sr-only">{state.local.video ? 'Stop video' : 'Start video'}</span>
         </button>
+        {state.canFlip && (
+          <button
+            type="button"
+            className="control"
+            onClick={() => void session.flipCamera()}
+            disabled={!state.local.video}
+            title="Switch camera"
+          >
+            <FlipCameraIcon />
+            <span className="sr-only">Switch camera</span>
+          </button>
+        )}
         <button
           type="button"
           className="control leave"

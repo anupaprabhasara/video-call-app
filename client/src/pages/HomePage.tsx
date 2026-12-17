@@ -80,6 +80,10 @@ function LoginForm({ onCapacityFull }: { onCapacityFull: () => void }) {
           id="password"
           type="password"
           autoComplete="current-password"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required

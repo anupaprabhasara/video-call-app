@@ -42,10 +42,16 @@ export interface MediaState {
   video: boolean
 }
 
+export type Facing = 'user' | 'environment'
+
 export interface CallState {
   status: CallStatus
   role: Role | null
   localStream: MediaStream | null
+  /** Which camera we use: front (mirrored preview) or back. */
+  facing: Facing
+  /** More than one camera (phones: front and back), so it can be switched. */
+  canFlip: boolean
   remoteStream: MediaStream | null
   local: MediaState
   peer: MediaState
@@ -59,6 +65,8 @@ const initialCallState: CallState = {
   status: 'starting',
   role: null,
   localStream: null,
+  facing: 'user',
+  canFlip: false,
   remoteStream: null,
   local: { audio: true, video: true },
   peer: { audio: true, video: true },
@@ -67,6 +75,13 @@ const initialCallState: CallState = {
 }
 
 const MAX_RECONNECT_DELAY_MS = 5_000
+
+/** 720p at up to 30 fps: sharp enough for a call, easy on phone batteries and data. */
+const VIDEO: MediaTrackConstraints = {
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+  frameRate: { ideal: 30, max: 30 },
+}
 
 export class CallSession {
   #state: CallState = initialCallState
@@ -86,6 +101,7 @@ export class CallSession {
   #leaving = false
   /** Bumped by start() and destroy(), so a slow camera prompt from an old start is discarded. */
   #generation = 0
+  #flipping = false
 
   // -------------------------------------------------------------------------
   // React bindings
@@ -130,6 +146,7 @@ export class CallSession {
       },
     })
     this.#connect()
+    void this.#detectCameras()
   }
 
   toggleAudio() {
@@ -138,6 +155,54 @@ export class CallSession {
 
   toggleVideo() {
     this.#setLocalMedia({ ...this.#state.local, video: !this.#state.local.video })
+  }
+
+  /**
+   * Switch between the front and back camera (or, on computers, to the next
+   * camera). The new track replaces the old one in the live call, so no
+   * renegotiation is needed.
+   */
+  async flipCamera(): Promise<void> {
+    const stream = this.#state.localStream
+    const current = stream?.getVideoTracks()[0]
+    if (!stream || !current || this.#flipping) return
+    this.#flipping = true
+    const generation = this.#generation
+    try {
+      const { deviceId } = current.getSettings()
+      const cameras = await this.#cameraIds()
+      const nextId = cameras[(cameras.indexOf(deviceId ?? '') + 1) % cameras.length]
+      const facing: Facing = this.#state.facing === 'user' ? 'environment' : 'user'
+
+      // Phones run one camera at a time: release the current one first.
+      current.stop()
+      const track =
+        (await openCamera({ facingMode: { exact: facing } })) ??
+        (nextId ? await openCamera({ deviceId: { exact: nextId } }) : null) ??
+        (await openCamera(deviceId ? { deviceId: { exact: deviceId } } : {}))
+      if (generation !== this.#generation || this.#state.ended) {
+        track?.stop()
+        return
+      }
+
+      const sender = this.#pc?.getSenders().find((s) => s.track === current)
+      const audio = stream.getAudioTracks()
+      if (!track) {
+        // No camera could be reopened: carry on as a voice call.
+        await sender?.replaceTrack(null)
+        this.#set({ localStream: new MediaStream(audio), canFlip: false })
+        this.#setLocalMedia({ ...this.#state.local, video: false })
+        return
+      }
+      track.enabled = this.#state.local.video
+      await sender?.replaceTrack(track)
+      this.#set({
+        localStream: new MediaStream([...audio, track]),
+        facing: track.getSettings().facingMode === 'environment' ? 'environment' : 'user',
+      })
+    } finally {
+      this.#flipping = false
+    }
   }
 
   /**
@@ -170,9 +235,11 @@ export class CallSession {
       })
       return null
     }
-    const video = { width: { ideal: 1280 }, height: { ideal: 720 } }
     try {
-      return await navigator.mediaDevices.getUserMedia({ audio: true, video })
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: { ...VIDEO, facingMode: 'user' },
+      })
     } catch (error) {
       const name = (error as DOMException).name
       // No usable camera: fall back to a voice call rather than failing.
@@ -191,6 +258,16 @@ export class CallSession {
       this.#set({ mediaError: describeMediaError(error) })
       return null
     }
+  }
+
+  async #cameraIds(): Promise<string[]> {
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [])
+    return devices.filter((d) => d.kind === 'videoinput').map((d) => d.deviceId)
+  }
+
+  async #detectCameras() {
+    const cameras = await this.#cameraIds()
+    if (this.#state.localStream?.getVideoTracks().length) this.#set({ canFlip: cameras.length > 1 })
   }
 
   #setLocalMedia(media: MediaState) {
@@ -444,6 +521,15 @@ export class CallSession {
     this.#ws?.close(1000, 'bye')
     this.#ws = null
     if (this.#state.localStream) stopStream(this.#state.localStream)
+  }
+}
+
+async function openCamera(constraints: MediaTrackConstraints): Promise<MediaStreamTrack | null> {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO, ...constraints } })
+    return stream.getVideoTracks()[0] ?? null
+  } catch {
+    return null
   }
 }
 

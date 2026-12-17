@@ -321,7 +321,8 @@ input:focus-visible {
 }
 
 .link-button {
-  padding: 0;
+  padding: 0.6rem 0.3rem;
+  margin: -0.6rem -0.3rem;
   font: inherit;
   font-weight: 600;
   color: var(--blue);
@@ -332,6 +333,12 @@ input:focus-visible {
 
 .link-button:disabled {
   opacity: 0.4;
+}
+
+/* No double-tap zoom delay on buttons */
+button,
+.button {
+  touch-action: manipulation;
 }
 
 button:focus-visible,
@@ -396,33 +403,25 @@ a:focus-visible {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 2.5s;
-  }
-
-  .card,
-  .overlay-card,
-  .banner {
-    animation: none;
-  }
-
-  .button,
-  .control {
-    transition: none;
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* Call                                                                */
 /* ------------------------------------------------------------------ */
 
 .call {
-  position: relative;
-  height: 100dvh;
+  position: fixed;
+  inset: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
   color: var(--label);
   background: #000;
+}
+
+.tile,
+.controls {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .stage {
@@ -458,11 +457,16 @@ a:focus-visible {
   background: #000;
 }
 
+.tile-remote.fill video {
+  object-fit: cover;
+}
+
 /* Our own camera: a floating rounded tile above the control bar. */
 .tile-pip {
   position: absolute;
-  right: 1rem;
+  right: max(1rem, env(safe-area-inset-right));
   bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 92px);
+  transition: bottom 0.4s var(--ease);
   width: clamp(7rem, 22vw, 15rem);
   aspect-ratio: 4 / 3;
   border: 1px solid rgb(255 255 255 / 0.18);
@@ -539,7 +543,8 @@ a:focus-visible {
 .tile-remote .tile-label {
   top: max(1rem, env(safe-area-inset-top));
   bottom: auto;
-  left: 1rem;
+  left: max(1rem, env(safe-area-inset-left));
+  transition: opacity 0.3s;
   padding: 0.35rem 0.85rem;
   font-size: 15px;
 }
@@ -572,15 +577,18 @@ a:focus-visible {
 .overlay {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 1rem 1rem calc(max(1.25rem, env(safe-area-inset-bottom)) + 92px);
+  display: flex;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    calc(max(1.25rem, env(safe-area-inset-bottom)) + 92px) max(1rem, env(safe-area-inset-left));
   background: rgb(0 0 0 / 0.3);
   z-index: 1;
 }
 
 .overlay-card {
   width: min(100%, 26rem);
+  margin: auto;
   padding: 1.5rem;
   border-radius: 34px;
   animation: rise 0.55s var(--ease) both;
@@ -657,6 +665,24 @@ a:focus-visible {
   padding: 10px;
   border-radius: 999px;
   z-index: 4;
+  transition:
+    opacity 0.3s,
+    transform 0.4s var(--ease);
+}
+
+/* Connected call, no recent touch: controls and name tag step aside */
+.controls-hidden .controls {
+  opacity: 0;
+  transform: translate(-50%, 24px);
+  pointer-events: none;
+}
+
+.controls-hidden .tile-remote .tile-label {
+  opacity: 0;
+}
+
+.controls-hidden .tile-pip {
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
 }
 
 .control {
@@ -711,6 +737,7 @@ a:focus-visible {
   cursor: default;
 }
 
+/* Small phones */
 @media (max-width: 380px) {
   .controls {
     gap: 10px;
@@ -722,6 +749,119 @@ a:focus-visible {
   }
 
   .tile-pip {
-    right: 0.6rem;
+    right: max(0.6rem, env(safe-area-inset-right));
+  }
+
+  .card {
+    padding: 1.5rem 1.1rem 1.1rem;
+    border-radius: 28px;
+  }
+}
+
+/* Phones in landscape (and other short screens): compact everything */
+@media (max-height: 500px) {
+  .controls {
+    bottom: max(0.6rem, env(safe-area-inset-bottom));
+    gap: 10px;
+    padding: 6px;
+  }
+
+  .control {
+    width: 46px;
+    height: 46px;
+  }
+
+  .control svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .control.leave svg {
+    width: 27px;
+    height: 27px;
+  }
+
+  .tile-pip {
+    width: auto;
+    height: 34vh;
+    aspect-ratio: 4 / 3;
+    bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + 66px);
+  }
+
+  .controls-hidden .tile-pip {
+    bottom: max(0.6rem, env(safe-area-inset-bottom));
+  }
+
+  .tile-remote .tile-label {
+    top: max(0.6rem, env(safe-area-inset-top));
+  }
+
+  .banner {
+    top: calc(max(0.6rem, env(safe-area-inset-top)) + 2.6rem);
+  }
+
+  .overlay {
+    padding-bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + 66px);
+  }
+
+  .overlay-card {
+    padding: 1rem 1.25rem;
+    border-radius: 26px;
+  }
+
+  .overlay-card h2 {
+    font-size: 19px;
+  }
+
+  .invite-panel .hint {
+    margin-bottom: 0.6rem;
+  }
+
+  .avatar {
+    width: 72px;
+    height: 72px;
+    font-size: 30px;
+  }
+
+  .page {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .card {
+    padding: 1.25rem 1.5rem;
+  }
+
+  .app-glyph {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 0.5rem;
+  }
+
+  .app-glyph svg {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+/* Last, so it wins over every animation and transition above */
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.5s;
+  }
+
+  .card,
+  .overlay-card,
+  .banner,
+  .tile-pip {
+    animation: none;
+  }
+
+  .button,
+  .control,
+  .controls,
+  .tile-pip,
+  .tile-label {
+    transition: none;
   }
 }
