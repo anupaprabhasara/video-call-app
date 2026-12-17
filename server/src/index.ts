@@ -15,7 +15,7 @@ try {
   fatal((error as Error).message)
 }
 if (!config.hostPassword || config.hostPassword === 'change-me') {
-  fatal('set HOST_PASSWORD in server/.env (copy server/.env.example and choose a password).')
+  fatal('set HOST_PASSWORD (in .env locally, copied from .env.example; in the Render dashboard when deployed).')
 }
 
 const app = createApp(config, log)

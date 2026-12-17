@@ -1,8 +1,7 @@
-/// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 
-// Ports can be overridden (the e2e tests use their own, so they can run next to `npm run dev`).
+// Dev ports. PORT must match the backend's PORT in server/.env.
 const clientPort = Number(process.env.CLIENT_PORT ?? 5173)
 const apiPort = Number(process.env.PORT ?? 3000)
 
@@ -10,8 +9,8 @@ const apiPort = Number(process.env.PORT ?? 3000)
  * Adds a Content-Security-Policy <meta> tag to the built index.html, so it also
  * applies on static hosts (e.g. Vercel). Network access is limited to this site
  * and, if set, the backend in VITE_API_URL. Build only: the dev server needs
- * inline scripts. (frame-ancestors cannot be set in a meta tag; vercel.json and
- * the backend send it as a header.)
+ * inline scripts. (frame-ancestors cannot be set in a meta tag; vercel.json sends
+ * it as a header.)
  */
 function contentSecurityPolicy(apiUrl: string | undefined): Plugin {
   const connect = ["'self'"]
@@ -69,11 +68,6 @@ export default defineConfig(({ mode }) => {
     preview: {
       port: clientPort,
       strictPort: true,
-    },
-    test: {
-      name: 'client',
-      environment: 'jsdom',
-      setupFiles: ['./src/test/setup.ts'],
     },
   }
 })

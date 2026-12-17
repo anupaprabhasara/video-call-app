@@ -1,12 +1,10 @@
-// Central place for environment-based settings. Values come from server/.env
+// Central place for environment-based settings. Values come from .env
 // (see .env.example) or the process environment.
-import { fileURLToPath } from 'node:url'
 import type { IceServer } from './protocol.ts'
 
 export interface Config {
   port: number
   hostPassword: string
-  isProduction: boolean
   /** How long an invite link stays valid. */
   inviteTtlMs: number
   /** How long a slot is kept after its connection drops (covers page refreshes). */
@@ -17,13 +15,11 @@ export interface Config {
   iceServers: IceServer[]
   /**
    * Frontends on other domains allowed to use the API and WebSocket, e.g.
-   * https://my-app.vercel.app. Empty when the backend serves the frontend itself.
+   * https://my-app.vercel.app. Localhost dev uses the Vite proxy, so it needs none.
    */
   allowedOrigins: string[]
   /** Set when running behind a reverse proxy (e.g. Caddy), so client IPs are read correctly. */
   trustProxy: boolean
-  /** Built frontend to serve in production; unused in development (Vite serves it). */
-  clientDistDir: string
 }
 
 function list(value: string | undefined): string[] {
@@ -83,13 +79,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port,
     hostPassword: env.HOST_PASSWORD ?? '',
-    isProduction: env.NODE_ENV === 'production',
     inviteTtlMs: positive(env, 'INVITE_TTL_MINUTES', 15) * 60_000,
     graceMs: positive(env, 'GRACE_SECONDS', 30) * 1000,
     joinTimeoutMs: positive(env, 'JOIN_TIMEOUT_SECONDS', 120) * 1000,
     iceServers: iceServersFromEnv(env),
     allowedOrigins: originsFromEnv(env),
     trustProxy: env.TRUST_PROXY === 'true',
-    clientDistDir: fileURLToPath(new URL('../../client/dist', import.meta.url)),
   }
 }

@@ -5,7 +5,7 @@ import type {
   InviteCheckResponse,
   InviteResponse,
   SessionResponse,
-} from '../../server/src/protocol.ts'
+} from './protocol.ts'
 import { sessionToken } from './session.ts'
 
 /** Backend origin when hosted separately (e.g. Render); empty means same origin. */

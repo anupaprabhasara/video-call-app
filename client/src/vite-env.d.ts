@@ -3,8 +3,8 @@
 interface ImportMetaEnv {
   /**
    * Backend origin when the frontend is hosted separately, e.g.
-   * https://video-call-app.onrender.com. Unset: same origin (dev proxy, or the
-   * backend serving the built frontend).
+   * https://video-call-app.onrender.com. Unset in development: the Vite dev
+   * server proxies /api and /ws to the local backend.
    */
   readonly VITE_API_URL?: string
 }

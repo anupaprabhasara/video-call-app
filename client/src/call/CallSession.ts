@@ -17,7 +17,7 @@ import {
   type Role,
   type ServerMessage,
   type SignalData,
-} from '../../../server/src/protocol.ts'
+} from '../protocol.ts'
 import { api, signalingUrl } from '../api.ts'
 import { sessionToken } from '../session.ts'
 

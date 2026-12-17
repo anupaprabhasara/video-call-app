@@ -1,6 +1,4 @@
-// HTTP API (login, invites, join, leave) and, in production, the built frontend.
-import { existsSync } from 'node:fs'
-import path from 'node:path'
+// HTTP API: login, invites, join, leave. The frontend is deployed separately.
 import express, { type NextFunction, type Request, type Response } from 'express'
 import type { Config } from './config.ts'
 import type {
@@ -105,34 +103,12 @@ export function createHttpApp(room: Room, config: Config): express.Express {
 
   app.use('/api', api)
 
-  // In production the backend also serves the built frontend (single origin).
-  if (config.isProduction && existsSync(config.clientDistDir)) {
-    const dist = config.clientDistDir
-    // Hashed file names never change, so they can be cached forever. A missing
-    // asset is a real 404, not the app's HTML.
-    app.use(
-      '/assets',
-      express.static(path.join(dist, 'assets'), {
-        immutable: true,
-        maxAge: '1y',
-        fallthrough: false,
-      }),
-    )
-    app.use(express.static(dist, { index: false }))
-    // Client-side routes (/call, /join/:token, ...) all load index.html, which
-    // is revalidated on every visit so a new deployment is picked up at once.
-    app.get('/{*path}', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache')
-      res.sendFile(path.join(dist, 'index.html'))
-    })
-  }
-
   app.use(errorHandler)
   return app
 }
 
 /**
- * Last-resort handler: malformed JSON, oversized bodies, missing static files.
+ * Last-resort handler: malformed JSON, oversized bodies.
  * Never sends stack traces; API callers always get the usual JSON error shape.
  */
 function errorHandler(error: unknown, req: Request, res: Response, next: NextFunction): void {

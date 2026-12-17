@@ -1,4 +1,4 @@
-// Types shared by the server and the client (the client imports them with `import type`).
+// API and WebSocket message types. A copy lives in client/src/protocol.ts: keep the two in sync.
 
 export type Role = 'host' | 'guest'
 
