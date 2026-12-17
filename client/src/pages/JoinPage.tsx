@@ -8,6 +8,12 @@ type View = 'in-call' | 'ready' | 'used' | 'invalid' | 'unreachable'
 
 /** Landing page for an invite link: /join/:token */
 export function JoinPage() {
+  // Retrying re-mounts the content (new key), which checks the invite again.
+  const [attempt, setAttempt] = useState(0)
+  return <Join key={attempt} onRetry={() => setAttempt((n) => n + 1)} />
+}
+
+function Join({ onRetry }: { onRetry: () => void }) {
   const { token = '' } = useParams()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
@@ -69,7 +75,10 @@ export function JoinPage() {
     case 'unreachable':
       return (
         <Card title="Can’t reach the server">
-          <p>Check your connection and reload the page.</p>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="button primary" onClick={onRetry}>
+            Try again
+          </button>
         </Card>
       )
   }

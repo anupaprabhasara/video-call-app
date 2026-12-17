@@ -29,8 +29,10 @@ function Call() {
   useWakeLock(!state.ended)
 
   useEffect(() => {
-    if (state.ended) void navigate(`/ended?reason=${state.ended}`, { replace: true })
-  }, [state.ended, navigate])
+    if (!state.ended) return
+    const params = new URLSearchParams({ reason: state.ended, role: state.role ?? '' })
+    void navigate(`/ended?${params}`, { replace: true })
+  }, [state.ended, state.role, navigate])
 
   // Controls hide themselves while the call is connected, so the video fills
   // the screen; a tap, mouse move or key press brings them back.
@@ -44,7 +46,11 @@ function Call() {
   }, [autoHide])
   useEffect(() => {
     showControls()
-    return () => clearTimeout(hideTimer.current)
+    window.addEventListener('keydown', showControls)
+    return () => {
+      clearTimeout(hideTimer.current)
+      window.removeEventListener('keydown', showControls)
+    }
   }, [showControls])
 
   // Double tap: fill the screen with the other person's video, or fit all of it.
@@ -70,6 +76,7 @@ function Call() {
   const isHost = state.role === 'host'
   const peerName = isHost ? 'Guest' : 'Host'
   const peerPresent =
+    state.status === 'peer-joining' ||
     state.status === 'connecting' ||
     state.status === 'connected' ||
     state.status === 'peer-reconnecting'
@@ -90,7 +97,6 @@ function Call() {
     <main
       className={`call ${controlsShown ? '' : 'controls-hidden'}`}
       onPointerMove={(e) => e.pointerType === 'mouse' && showControls()}
-      onKeyDown={showControls}
       onFocus={showControls}
     >
       {/* Tap the video: show or hide the controls. Double tap: fill or fit the video. */}
@@ -130,7 +136,7 @@ function Call() {
           title={state.local.audio ? 'Mute' : 'Unmute'}
         >
           <MicIcon off={!state.local.audio} />
-          <span className="sr-only">{state.local.audio ? 'Mute' : 'Unmute'}</span>
+          <span className="sr-only">Mute</span>
         </button>
         <button
           type="button"
@@ -138,10 +144,10 @@ function Call() {
           onClick={() => session.toggleVideo()}
           disabled={!state.localStream?.getVideoTracks().length}
           aria-pressed={!state.local.video}
-          title={state.local.video ? 'Stop video' : 'Start video'}
+          title={state.local.video ? 'Turn camera off' : 'Turn camera on'}
         >
           <CameraIcon off={!state.local.video} />
-          <span className="sr-only">{state.local.video ? 'Stop video' : 'Start video'}</span>
+          <span className="sr-only">Camera off</span>
         </button>
         {state.canFlip && (
           <button
@@ -206,6 +212,8 @@ function StatusOverlay({
       ) : (
         <Banner text="Waiting for the host…" busy />
       )
+    case 'peer-joining':
+      return <Banner text={`${peerName} is joining…`} busy />
     case 'connecting':
       return <Banner text={`Connecting to ${peerName.toLowerCase()}…`} busy />
     case 'peer-reconnecting':

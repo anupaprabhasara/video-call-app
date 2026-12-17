@@ -18,13 +18,19 @@ const MESSAGES: Record<EndReason, { title: string; text: string }> = {
 export function EndedPage() {
   const [params] = useSearchParams()
   const message = MESSAGES[params.get('reason') as EndReason] ?? MESSAGES.removed
+  // The start page is the host's login: guests have nothing to do there.
+  const isGuest = params.get('role') === 'guest'
 
   return (
     <Card title={message.title}>
       <p>{message.text}</p>
-      <Link className="button" to="/">
-        Back to start
-      </Link>
+      {isGuest ? (
+        <p className="hint">You can close this page. To call again, ask the host for a new link.</p>
+      ) : (
+        <Link className="button" to="/">
+          Back to start
+        </Link>
+      )}
     </Card>
   )
 }

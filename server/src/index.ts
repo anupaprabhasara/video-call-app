@@ -18,6 +18,10 @@ if (!config.hostPassword || config.hostPassword === 'change-me') {
   fatal('set HOST_PASSWORD (in .env locally, copied from .env.example; in the Render dashboard when deployed).')
 }
 
+if (config.hostPassword.length < 12) {
+  log('Warning: HOST_PASSWORD is short. Use at least 12 characters (a few random words work well).')
+}
+
 const app = createApp(config, log)
 
 app.server.listen(config.port, () => {

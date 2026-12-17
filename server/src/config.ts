@@ -18,8 +18,11 @@ export interface Config {
    * https://my-app.vercel.app. Localhost dev uses the Vite proxy, so it needs none.
    */
   allowedOrigins: string[]
-  /** Set when running behind a reverse proxy (e.g. Caddy), so client IPs are read correctly. */
-  trustProxy: boolean
+  /**
+   * Express "trust proxy" setting, so client IPs (used by the login rate limit)
+   * are read correctly behind a reverse proxy such as Render's.
+   */
+  trustProxy: boolean | number | string
 }
 
 function list(value: string | undefined): string[] {
@@ -70,6 +73,22 @@ function iceServersFromEnv(env: NodeJS.ProcessEnv): IceServer[] {
   return servers
 }
 
+/**
+ * TRUST_PROXY=true trusts only private-network hops. Proxies like Render's
+ * append the real client IP to X-Forwarded-For but keep whatever the client
+ * sent before it, so trusting every hop would let anyone fake their IP and
+ * dodge the login rate limit. Walking from the right and stopping at the
+ * first public address gives the real client IP. A number (hop count) or an
+ * explicit list of proxy addresses can be given instead.
+ */
+function trustProxyFromEnv(value: string | undefined): boolean | number | string {
+  const raw = value?.trim()
+  if (!raw || raw === 'false') return false
+  if (raw === 'true') return 'loopback, linklocal, uniquelocal'
+  if (/^\d+$/.test(raw)) return Number(raw)
+  return raw
+}
+
 /** Throws with a readable message when a setting is invalid. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = positive(env, 'PORT', 3000)
@@ -84,6 +103,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     joinTimeoutMs: positive(env, 'JOIN_TIMEOUT_SECONDS', 120) * 1000,
     iceServers: iceServersFromEnv(env),
     allowedOrigins: originsFromEnv(env),
-    trustProxy: env.TRUST_PROXY === 'true',
+    trustProxy: trustProxyFromEnv(env.TRUST_PROXY),
   }
 }

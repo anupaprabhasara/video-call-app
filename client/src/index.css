@@ -414,6 +414,8 @@ a:focus-visible {
 /* ------------------------------------------------------------------ */
 
 .call {
+  /* Over live video the blur is redrawn every frame: keep it light for phones. */
+  --glass-blur: blur(18px) saturate(160%);
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -608,6 +610,14 @@ a:focus-visible {
   font-size: 15px;
 }
 
+/* Too small to need glass, and it sits on our own moving video. */
+.tile-pip .tile-label {
+  background: rgb(0 0 0 / 0.5);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
 .muted-badge {
   display: inline-flex;
   color: var(--red);
@@ -726,14 +736,23 @@ a:focus-visible {
   z-index: 4;
   transition:
     opacity 0.3s,
-    transform 0.4s var(--ease);
+    transform 0.4s var(--ease),
+    visibility 0s;
 }
 
-/* Connected call, no recent touch: controls and name tag step aside */
+/*
+ * Connected call, no recent touch: controls and name tag step aside. Once
+ * faded, the bar is hidden for real: no invisible tap targets, no tab stops,
+ * no blur work over the video.
+ */
 .controls-hidden .controls {
   opacity: 0;
   transform: translate(-50%, 24px);
-  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 0.3s,
+    transform 0.4s var(--ease),
+    visibility 0s linear 0.4s;
 }
 
 .controls-hidden .tile-remote .tile-label {

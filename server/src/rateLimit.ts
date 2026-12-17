@@ -1,17 +1,35 @@
 // Fixed-window, in-memory limiter for the login and join endpoints.
 // Only failed attempts count, so it stops password/token guessing without
-// ever blocking people who log in successfully.
+// ever blocking people who log in successfully. Besides the per-IP limit there
+// is a site-wide cap, so guessing from many IPs at once is stopped as well.
 import type { RequestHandler } from 'express'
 import type { ApiError } from './protocol.ts'
+
+interface Window {
+  count: number
+  resetAt: number
+}
 
 export function rateLimit({
   windowMs,
   maxFailures,
+  maxGlobalFailures,
+  log = () => {},
 }: {
   windowMs: number
+  /** Failed attempts allowed per IP address per window. */
   maxFailures: number
+  /** Failed attempts allowed from everyone together per window. */
+  maxGlobalFailures: number
+  log?: (message: string) => void
 }): RequestHandler {
-  const failures = new Map<string, { count: number; resetAt: number }>()
+  const failures = new Map<string, Window>()
+  const global: Window = { count: 0, resetAt: 0 }
+
+  function blocked(res: Parameters<RequestHandler>[1], until: number, now: number) {
+    res.setHeader('Retry-After', Math.ceil((until - now) / 1000))
+    res.status(429).json({ error: 'too_many_attempts' } satisfies ApiError)
+  }
 
   return (req, res, next) => {
     const now = Date.now()
@@ -19,19 +37,22 @@ export function rateLimit({
       for (const [key, entry] of failures) if (entry.resetAt <= now) failures.delete(key)
     }
 
+    if (global.resetAt > now && global.count >= maxGlobalFailures) return blocked(res, global.resetAt, now)
     const key = req.ip ?? 'unknown'
     const entry = failures.get(key)
-    if (entry && entry.resetAt > now && entry.count >= maxFailures) {
-      res.setHeader('Retry-After', Math.ceil((entry.resetAt - now) / 1000))
-      res.status(429).json({ error: 'too_many_attempts' } satisfies ApiError)
-      return
-    }
+    if (entry && entry.resetAt > now && entry.count >= maxFailures) return blocked(res, entry.resetAt, now)
 
     res.on('finish', () => {
       if (res.statusCode < 400) return
+      const at = Date.now()
       const current = failures.get(key)
-      if (current && current.resetAt > Date.now()) current.count++
-      else failures.set(key, { count: 1, resetAt: Date.now() + windowMs })
+      if (current && current.resetAt > at) current.count++
+      else failures.set(key, { count: 1, resetAt: at + windowMs })
+
+      if (global.resetAt <= at) Object.assign(global, { count: 0, resetAt: at + windowMs })
+      if (++global.count === maxGlobalFailures) {
+        log(`Too many failed attempts from all addresses: login paused for ${windowMs / 60_000} minutes.`)
+      }
     })
     next()
   }

@@ -73,12 +73,17 @@ export type SignalData =
   | { kind: 'candidate'; candidate: Record<string, unknown> }
   | { kind: 'media'; audio: boolean; video: boolean }
 
-/** Where the other person is, as of the moment we (re)connected. */
-export type PeerPresence = 'absent' | 'connected' | 'disconnected'
+/**
+ * Where the other person is, as of the moment we (re)connected. `joining`:
+ * they redeemed the invite but have not connected yet (camera prompt).
+ */
+export type PeerPresence = 'absent' | 'joining' | 'connected' | 'disconnected'
 
 export type ServerMessage =
   /** Sent right after connecting. If the peer is connected, `peer-ready` follows. */
   | { type: 'welcome'; role: Role; iceServers: IceServer[]; peer: PeerPresence }
+  /** Host only: the guest used the invite and is opening the call. */
+  | { type: 'peer-joining' }
   /** Both people are connected: (re)build the peer connection. The host makes the offer. */
   | { type: 'peer-ready' }
   /** The other person's connection dropped; their slot is held for the grace period. */

@@ -9,6 +9,8 @@ import type { Connection, Room } from './room.ts'
 const HEARTBEAT_MS = 15_000
 const AUTH_TIMEOUT_MS = 10_000
 const MAX_MESSAGE_BYTES = 64 * 1024
+/** Two people, a few tabs and reconnects: anything beyond this is abuse. */
+const MAX_CONNECTIONS = 20
 
 export function attachSignaling(
   server: Server,
@@ -18,9 +20,18 @@ export function attachSignaling(
 ): { close(): void } {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
   const alive = new WeakMap<WebSocket, boolean>()
+  let limitLoggedAt = 0
 
   server.on('upgrade', (req, socket, head) => {
     const path = new URL(req.url ?? '/', 'http://localhost').pathname
+    if (wss.clients.size >= MAX_CONNECTIONS) {
+      if (Date.now() - limitLoggedAt > 60_000) {
+        limitLoggedAt = Date.now()
+        log('WebSocket: connection limit reached, refusing new connections.')
+      }
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
+      return
+    }
     if (path !== '/ws' || !isAllowedOrigin(req, allowedOrigins)) {
       if (path === '/ws') log(`WebSocket: refused origin ${req.headers.origin}. Check CORS_ORIGINS.`)
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')

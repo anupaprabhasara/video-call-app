@@ -26,6 +26,8 @@ interface Participant {
   role: Role
   sessionId: string
   connection: Connection | null
+  /** Has connected at least once (so a missing connection means "dropped", not "joining"). */
+  everConnected: boolean
   /** Releases the slot if no connection arrives in time. Null while connected. */
   releaseTimer: ReturnType<typeof setTimeout> | null
 }
@@ -136,6 +138,7 @@ export class Room {
     if (!this.isInviteValid(token)) return { ok: false, error: 'invalid_invite' }
     this.#invite = null // single-use
     this.#guest = this.#createParticipant('guest')
+    this.#host?.connection?.send({ type: 'peer-joining' })
     this.#log('guest joined')
     return { ok: true, sessionId: this.#guest.sessionId }
   }
@@ -162,6 +165,7 @@ export class Room {
     // The same person opened the call in another tab: the newest tab wins.
     participant.connection?.close(CloseCode.Replaced, 'opened in another tab')
     participant.connection = connection
+    participant.everConnected = true
     this.#clearReleaseTimer(participant)
 
     const other = this.#other(participant)
@@ -170,7 +174,13 @@ export class Room {
       role: participant.role,
       iceServers: this.#options.iceServers,
       // Lets a reconnecting browser catch up on anything it missed while offline.
-      peer: !other ? 'absent' : other.connection ? 'connected' : 'disconnected',
+      peer: !other
+        ? 'absent'
+        : other.connection
+          ? 'connected'
+          : other.everConnected
+            ? 'disconnected'
+            : 'joining',
     })
 
     if (other?.connection) {
@@ -226,6 +236,7 @@ export class Room {
       role,
       sessionId: newSecret(),
       connection: null,
+      everConnected: false,
       releaseTimer: null,
     }
     this.#startReleaseTimer(participant, this.#options.joinTimeoutMs)

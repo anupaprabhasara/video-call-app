@@ -26,6 +26,8 @@ export type CallStatus =
   | 'starting'
   /** In the room, the other person is not here yet. */
   | 'waiting'
+  /** Host only: the guest used the invite and is opening the call. */
+  | 'peer-joining'
   /** Both here, WebRTC connection being set up. */
   | 'connecting'
   /** Media is flowing. */
@@ -353,6 +355,9 @@ export class CallSession {
           case 'absent':
             this.#peerGone()
             return
+          case 'joining':
+            this.#set({ status: 'peer-joining' })
+            return
           case 'disconnected':
             this.#set({ status: 'peer-reconnecting' })
             return
@@ -367,6 +372,10 @@ export class CallSession {
         this.#set({ status: 'connecting' })
         this.#send({ kind: 'media', ...this.#state.local })
         if (this.#state.role === 'host') await this.#sendOffer()
+        return
+
+      case 'peer-joining':
+        this.#set({ status: 'peer-joining' })
         return
 
       case 'peer-disconnected':

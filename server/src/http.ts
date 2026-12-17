@@ -30,7 +30,12 @@ export function createHttpApp(
     res.setHeader('Cache-Control', 'no-store')
     next()
   })
-  const authAttempts = rateLimit({ windowMs: 15 * 60_000, maxFailures: 10 })
+  const authAttempts = rateLimit({
+    windowMs: 15 * 60_000,
+    maxFailures: 10,
+    maxGlobalFailures: 200,
+    log,
+  })
 
   api.get('/health', (_req, res) => {
     res.json({ ok: true })

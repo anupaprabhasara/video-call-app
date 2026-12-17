@@ -61,9 +61,9 @@ Environment variables:
 | Key             | Value                                                              |
 | --------------- | ------------------------------------------------------------------ |
 | `NODE_VERSION`  | `26` (any 24+ works; Node runs the TypeScript directly, no build)  |
-| `HOST_PASSWORD` | a strong password                                                  |
+| `HOST_PASSWORD` | a strong password, 12+ characters (the server warns if shorter)    |
 | `CORS_ORIGINS`  | your Vercel URL, e.g. `https://video-call-app.vercel.app` (set after step 2) |
-| `TRUST_PROXY`   | `true`                                                             |
+| `TRUST_PROXY`   | `true` (real client IPs for the login limit; cannot be faked)      |
 | `STUN_URLS`     | `stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302`       |
 
 Check that `https://<your-service>.onrender.com/api/health` returns `{"ok":true}`.

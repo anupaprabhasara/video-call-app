@@ -85,7 +85,10 @@ function LoginForm({ onCapacityFull }: { onCapacityFull: () => void }) {
           spellCheck={false}
           enterKeyHint="go"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => {
+            setPassword(e.target.value)
+            setError(null)
+          }}
           required
         />
         {error && (
