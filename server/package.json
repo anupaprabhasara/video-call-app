@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/index.ts",
+    "build": "echo \"No build step: Node runs the TypeScript in src/ directly.\"",
     "start": "node --env-file-if-exists=.env src/index.ts",
     "typecheck": "tsc --noEmit"
   },
