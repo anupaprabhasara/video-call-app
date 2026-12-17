@@ -82,6 +82,12 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "3a859d85-a04a-45ae-ba0d-77ba521877ab"
+      }
+    },
+    "owner": "anupaprabhasara"
   }
 }
