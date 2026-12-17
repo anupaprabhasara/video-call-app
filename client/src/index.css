@@ -168,6 +168,13 @@ a:focus-visible {
 /* Spinner                                                             */
 /* ------------------------------------------------------------------ */
 
+.loading {
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  text-align: center;
+}
+
 .spinner {
   width: 2.5rem;
   height: 2.5rem;

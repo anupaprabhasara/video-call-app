@@ -34,4 +34,14 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ PORT: '70000' })).toThrow('PORT must be 1-65535')
     expect(loadConfig({ GRACE_SECONDS: ' 5 ' }).graceMs).toBe(5000)
   })
+
+  it('accepts exact frontend origins and rejects anything else', () => {
+    expect(
+      loadConfig({ CORS_ORIGINS: 'https://app.vercel.app/, http://localhost:5273' }).allowedOrigins,
+    ).toEqual(['https://app.vercel.app', 'http://localhost:5273'])
+    expect(() => loadConfig({ CORS_ORIGINS: 'app.vercel.app' })).toThrow('invalid URL')
+    expect(() => loadConfig({ CORS_ORIGINS: 'https://app.vercel.app/path' })).toThrow(
+      'must be origins',
+    )
+  })
 })

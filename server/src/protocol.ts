@@ -13,17 +13,24 @@ export interface IceServer {
 // HTTP API
 // ---------------------------------------------------------------------------
 
+// Authentication: login and join return a session token. The browser sends it
+// as `Authorization: Bearer <token>` on HTTP requests, and as the first message
+// on the WebSocket. Tokens (not cookies) let the frontend and the API live on
+// different domains, e.g. Vercel + Render.
+
 /** GET /api/session */
 export interface SessionResponse {
-  /** Your role if your session cookie is valid, otherwise null. */
+  /** Your role if your session token is valid, otherwise null. */
   role: Role | null
   /** True when nobody holds the host slot, i.e. a visitor may log in. */
   hostSlotFree: boolean
 }
 
 /** POST /api/login and POST /api/join */
-export interface RoleResponse {
+export interface AuthResponse {
   role: Role
+  /** Session token: send it with every request and on the WebSocket. */
+  token: string
 }
 
 /** POST /api/invite */
@@ -80,7 +87,9 @@ export type ServerMessage =
   | { type: 'peer-left' }
   | { type: 'signal'; data: SignalData }
 
-export type ClientMessage = { type: 'signal'; data: SignalData }
+export type ClientMessage =
+  /** Must be the first message on a new connection. */
+  { type: 'auth'; token: string } | { type: 'signal'; data: SignalData }
 
 /** WebSocket close codes the server uses (4000–4999 is the application range). */
 export const CloseCode = {
@@ -88,6 +97,6 @@ export const CloseCode = {
   SessionEnded: 4000,
   /** The same session connected from another tab. */
   Replaced: 4001,
-  /** No valid session: never joined, left, or the slot was released. */
+  /** No valid session: bad token, never joined, left, or the slot was released. */
   NotInCall: 4003,
 } as const

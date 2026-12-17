@@ -1,5 +1,5 @@
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test'
-import { E2E_PASSWORD } from '../playwright.config.ts'
+import { E2E_API_URL, E2E_PASSWORD } from '../playwright.config.ts'
 
 /** Uncaught errors and console errors (e.g. Content-Security-Policy violations) from any page. */
 let pageErrors: string[] = []
@@ -45,9 +45,17 @@ async function expectRemoteVideo(page: Page) {
 let contexts: BrowserContext[] = []
 
 test.afterEach(async () => {
-  // Make sure no call is left running for the next test.
+  // Make sure no call is left running for the next test: leave with each person's token.
   for (const context of contexts) {
-    await context.request.post('/api/leave').catch(() => {})
+    const { origins } = await context.storageState()
+    const token = origins
+      .flatMap((origin) => origin.localStorage)
+      .find((item) => item.name === 'vc_session')?.value
+    if (token) {
+      await context.request
+        .post(`${E2E_API_URL}/api/leave`, { headers: { Authorization: `Bearer ${token}` } })
+        .catch(() => {})
+    }
     await context.close()
   }
   contexts = []

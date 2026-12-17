@@ -27,11 +27,12 @@ describe('JoinPage', () => {
     mockApi({
       ...visitor,
       'GET /api/invite/abc': { body: { valid: true } },
-      'POST /api/join': { body: { role: 'guest' } },
+      'POST /api/join': { body: { role: 'guest', token: 'guest-token' } },
     })
     renderJoin()
     await userEvent.click(await screen.findByRole('button', { name: 'Join call' }))
     expect(await screen.findByText('call page')).toBeInTheDocument()
+    expect(localStorage.getItem('vc_session')).toBe('guest-token')
   })
 
   it('says capacity full when the link was already used', async () => {

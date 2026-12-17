@@ -18,7 +18,8 @@ import {
   type ServerMessage,
   type SignalData,
 } from '../../../server/src/protocol.ts'
-import { api } from '../api.ts'
+import { api, signalingUrl } from '../api.ts'
+import { sessionToken } from '../session.ts'
 
 export type CallStatus =
   /** Getting camera/mic and connecting to the server. */
@@ -206,12 +207,15 @@ export class CallSession {
   // -------------------------------------------------------------------------
 
   #connect() {
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${protocol}//${location.host}/ws`)
+    const token = sessionToken.get()
+    if (!token) return this.#end('removed')
+    const ws = new WebSocket(signalingUrl())
     this.#ws = ws
 
     ws.addEventListener('open', () => {
       this.#reconnectAttempts = 0
+      // The first message proves who we are; the server answers with `welcome`.
+      ws.send(JSON.stringify({ type: 'auth', token } satisfies ClientMessage))
     })
     ws.addEventListener('message', (event) => {
       let message: ServerMessage
@@ -428,6 +432,8 @@ export class CallSession {
 
   #end(reason: EndReason) {
     if (this.#state.ended) return
+    // The token is useless once the call is over, except when another tab took over.
+    if (reason !== 'replaced') sessionToken.clear()
     this.#cleanup()
     this.#set({ ended: reason, remoteStream: null, localStream: null })
   }

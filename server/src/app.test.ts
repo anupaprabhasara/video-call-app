@@ -23,30 +23,30 @@ afterEach(async () => {
   await app.close()
 })
 
-/** A tiny browser stand-in that keeps its own session cookie. */
+/** A tiny browser stand-in that keeps its own session token, like the real client. */
 class Client {
-  cookie = ''
+  token = ''
 
-  async request(method: string, url: string, body?: unknown) {
+  async request(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(base + url, {
       method,
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(this.cookie ? { Cookie: this.cookie } : {}),
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        ...headers,
       },
       body: body ? JSON.stringify(body) : undefined,
     })
-    const setCookie = res.headers.get('set-cookie')
-    if (setCookie) this.cookie = setCookie.split(';')[0]
     const text = await res.text()
-    return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers }
+    const json = text ? JSON.parse(text) : null
+    if (json?.token && (url === '/api/login' || url === '/api/join')) this.token = json.token
+    return { status: res.status, body: json, headers: res.headers }
   }
 
-  /** Opens the signaling socket and collects messages until it closes. */
-  connect(origin = base) {
-    const ws = new WebSocket(base.replace('http', 'ws') + '/ws', {
-      headers: { Cookie: this.cookie, Origin: origin },
-    })
+  /** Opens the signaling socket, authenticates, and collects messages until it closes. */
+  connect({ origin = base, auth = true }: { origin?: string; auth?: boolean } = {}) {
+    const ws = new WebSocket(base.replace('http', 'ws') + '/ws', { headers: { Origin: origin } })
+    if (auth) ws.on('open', () => ws.send(JSON.stringify({ type: 'auth', token: this.token })))
     const messages: ServerMessage[] = []
     const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)))
     ws.on('message', (raw) => messages.push(JSON.parse(raw.toString())))
@@ -83,7 +83,8 @@ describe('HTTP API', () => {
     const host = new Client()
     const login = await host.request('POST', '/api/login', { password: PASSWORD })
     expect(login.status).toBe(200)
-    expect(login.headers.get('set-cookie')).toMatch(/HttpOnly; SameSite=Strict/)
+    expect(login.body).toEqual({ role: 'host', token: expect.any(String) })
+    expect(login.headers.get('set-cookie')).toBeNull()
     expect((await host.request('GET', '/api/session')).body.role).toBe('host')
     expect((await visitor.request('GET', '/api/session')).body).toEqual({
       role: null,
@@ -122,7 +123,10 @@ describe('HTTP API', () => {
     })
 
     const guest = new Client()
-    expect((await guest.request('POST', '/api/join', { token })).body).toEqual({ role: 'guest' })
+    expect((await guest.request('POST', '/api/join', { token })).body).toEqual({
+      role: 'guest',
+      token: guest.token,
+    })
     expect((await guest.request('GET', '/api/session')).body.role).toBe('guest')
 
     // The link no longer works for anyone else.
@@ -140,7 +144,10 @@ describe('HTTP API', () => {
     const host = new Client()
     await host.request('POST', '/api/login', { password: PASSWORD })
     const { token } = (await host.request('POST', '/api/invite')).body
-    expect((await host.request('POST', '/api/join', { token })).body).toEqual({ role: 'host' })
+    expect((await host.request('POST', '/api/join', { token })).body).toEqual({
+      role: 'host',
+      token: host.token,
+    })
     // The invite was not used up.
     expect((await new Client().request('GET', `/api/invite/${token}`)).body.valid).toBe(true)
   })
@@ -148,7 +155,6 @@ describe('HTTP API', () => {
   it('frees the site when the host leaves', async () => {
     const { host, guest } = await hostAndGuest()
     expect((await host.request('POST', '/api/leave')).status).toBe(204)
-    expect(host.cookie).toBe('vc_session=')
     expect((await guest.request('GET', '/api/session')).body).toEqual({
       role: null,
       hostSlotFree: true,
@@ -222,14 +228,26 @@ describe('WebSocket signaling', () => {
     guestSocket.ws.close()
   })
 
-  it('closes sockets that have no session', async () => {
-    const socket = new Client().connect()
+  it('closes sockets with a token that is not in the call', async () => {
+    const client = new Client()
+    client.token = 'made-up'
+    expect(await client.connect().closed).toBe(CloseCode.NotInCall)
+  })
+
+  it('closes sockets whose first message is not auth', async () => {
+    const { host } = await hostAndGuest()
+    const socket = host.connect({ auth: false })
+    socket.ws.on('open', () =>
+      socket.ws.send(
+        JSON.stringify({ type: 'signal', data: { kind: 'media', audio: true, video: true } }),
+      ),
+    )
     expect(await socket.closed).toBe(CloseCode.NotInCall)
   })
 
   it('refuses cross-site connections', async () => {
     const { host } = await hostAndGuest()
-    const socket = host.connect('https://evil.example')
+    const socket = host.connect({ origin: 'https://evil.example' })
     const error = await new Promise<Error>((resolve) => socket.ws.on('error', resolve))
     expect(error.message).toMatch(/403/)
   })
@@ -284,5 +302,64 @@ describe('production static files', () => {
     const missing = await fetch(prodBase + '/assets/index-old999.js')
     expect(missing.status).toBe(404)
     expect(await missing.text()).toBe('Not found')
+  })
+})
+
+describe('frontend on another domain (e.g. Vercel)', () => {
+  const FRONTEND = 'https://my-app.vercel.app'
+  let split: App
+  let splitBase: string
+
+  beforeEach(async () => {
+    split = createApp({
+      ...loadConfig({ CORS_ORIGINS: FRONTEND }),
+      hostPassword: PASSWORD,
+    })
+    await new Promise<void>((resolve) => split.server.listen(0, '127.0.0.1', resolve))
+    splitBase = `http://127.0.0.1:${(split.server.address() as AddressInfo).port}`
+  })
+
+  afterEach(async () => {
+    await split.close()
+  })
+
+  const preflight = (origin: string) =>
+    fetch(splitBase + '/api/login', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization, content-type',
+      },
+    })
+
+  it('answers CORS preflights for the allowed frontend only', async () => {
+    const allowed = await preflight(FRONTEND)
+    expect(allowed.status).toBe(204)
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(FRONTEND)
+    expect(allowed.headers.get('access-control-allow-headers')).toMatch(/Authorization/)
+
+    const other = await preflight('https://evil.example')
+    expect(other.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('accepts WebSocket connections from the allowed frontend', async () => {
+    const login = await fetch(splitBase + '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: FRONTEND },
+      body: JSON.stringify({ password: PASSWORD }),
+    })
+    expect(login.headers.get('access-control-allow-origin')).toBe(FRONTEND)
+    const { token } = (await login.json()) as { token: string }
+
+    const ws = new WebSocket(splitBase.replace('http', 'ws') + '/ws', {
+      headers: { Origin: FRONTEND },
+    })
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'auth', token })))
+    const welcome = await new Promise<ServerMessage>((resolve) =>
+      ws.on('message', (raw) => resolve(JSON.parse(raw.toString()))),
+    )
+    expect(welcome).toMatchObject({ type: 'welcome', role: 'host' })
+    ws.close()
   })
 })

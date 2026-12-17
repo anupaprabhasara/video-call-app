@@ -3,13 +3,12 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import type { Config } from './config.ts'
-import { clearedSessionCookie, readCookie, SESSION_COOKIE, sessionCookie } from './cookies.ts'
 import type {
   ApiError,
   ApiErrorCode,
+  AuthResponse,
   InviteCheckResponse,
   InviteResponse,
-  RoleResponse,
   SessionResponse,
 } from './protocol.ts'
 import { rateLimit } from './rateLimit.ts'
@@ -35,6 +34,7 @@ export function createHttpApp(room: Room, config: Config): express.Express {
   app.use(securityHeaders)
 
   const api = express.Router()
+  api.use(cors(config.allowedOrigins))
   api.use(express.json({ limit: '10kb' }))
   api.use((_req, res, next) => {
     // Sessions and invite tokens must never be stored by browsers or proxies.
@@ -60,8 +60,7 @@ export function createHttpApp(room: Room, config: Config): express.Express {
 
     const result = room.loginHost(password)
     if (!result.ok) return fail(res, result.error === 'capacity_full' ? 409 : 401, result.error)
-    res.setHeader('Set-Cookie', sessionCookie(result.sessionId, req.secure))
-    res.json({ role: 'host' } satisfies RoleResponse)
+    res.json({ role: 'host', token: result.sessionId } satisfies AuthResponse)
   })
 
   api.post('/invite', (req, res) => {
@@ -81,22 +80,22 @@ export function createHttpApp(room: Room, config: Config): express.Express {
 
   api.post('/join', authAttempts, (req, res) => {
     // Already in the call (e.g. the host opened their own link): nothing to do.
-    const existing = room.roleOf(sessionOf(req))
-    if (existing) return res.json({ role: existing } satisfies RoleResponse)
+    const sessionId = sessionOf(req)
+    const existing = room.roleOf(sessionId)
+    if (existing && sessionId) {
+      return res.json({ role: existing, token: sessionId } satisfies AuthResponse)
+    }
 
     const token: unknown = req.body?.token
     if (typeof token !== 'string') return fail(res, 400, 'bad_request')
 
     const result = room.joinWithInvite(token)
     if (!result.ok) return fail(res, result.error === 'capacity_full' ? 409 : 410, result.error)
-    res.setHeader('Set-Cookie', sessionCookie(result.sessionId, req.secure))
-    res.json({ role: 'guest' } satisfies RoleResponse)
+    res.json({ role: 'guest', token: result.sessionId } satisfies AuthResponse)
   })
 
   api.post('/leave', (req, res) => {
-    const left = room.leave(sessionOf(req))
-    res.setHeader('Set-Cookie', clearedSessionCookie(req.secure))
-    if (!left) return fail(res, 404, 'not_in_call')
+    if (!room.leave(sessionOf(req))) return fail(res, 404, 'not_in_call')
     res.status(204).end()
   })
 
@@ -153,8 +152,32 @@ function errorHandler(error: unknown, req: Request, res: Response, next: NextFun
   }
 }
 
+/** The session token from `Authorization: Bearer <token>`. */
 function sessionOf(req: Request): string | undefined {
-  return readCookie(req.headers.cookie, SESSION_COOKIE)
+  const match = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')
+  return match?.[1]
+}
+
+/**
+ * Lets the listed frontends (e.g. on Vercel) call the API from another domain.
+ * No cookies are involved, so credentials mode is not needed.
+ */
+function cors(allowedOrigins: string[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const origin = req.headers.origin
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin)
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST')
+      res.setHeader('Access-Control-Max-Age', '600')
+    }
+    res.append('Vary', 'Origin')
+    if (req.method === 'OPTIONS') {
+      res.status(204).end() // preflight
+      return
+    }
+    next()
+  }
 }
 
 function fail(res: Response, status: number, error: ApiErrorCode) {

@@ -39,16 +39,28 @@ describe('HomePage', () => {
     expect(await screen.findByText('call page')).toBeInTheDocument()
   })
 
-  it('logs in and opens the call', async () => {
+  it('logs in, keeps the session token, and opens the call', async () => {
     const { calls } = mockApi({
       'GET /api/session': { body: { role: null, hostSlotFree: true } },
-      'POST /api/login': { body: { role: 'host' } },
+      'POST /api/login': { body: { role: 'host', token: 'host-token' } },
     })
     renderHome()
     await userEvent.type(await screen.findByLabelText('Password'), 'secret')
     await userEvent.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByText('call page')).toBeInTheDocument()
     expect(calls).toContain('POST /api/login')
+    expect(localStorage.getItem('vc_session')).toBe('host-token')
+  })
+
+  it('sends the stored token and forgets it once the call is over', async () => {
+    localStorage.setItem('vc_session', 'old-token')
+    const { requests } = mockApi({
+      'GET /api/session': { body: { role: null, hostSlotFree: true } },
+    })
+    renderHome()
+    expect(await screen.findByLabelText('Password')).toBeInTheDocument()
+    expect(requests[0].authorization).toBe('Bearer old-token')
+    expect(localStorage.getItem('vc_session')).toBeNull()
   })
 
   it('shows an error for a wrong password', async () => {

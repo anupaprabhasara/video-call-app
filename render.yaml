@@ -1,5 +1,7 @@
 # Render Blueprint: https://render.com/docs/blueprint-spec
-# In Render: New → Blueprint → pick this repository. You will be asked for HOST_PASSWORD.
+# Backend (API + WebSocket signaling). The frontend is deployed on Vercel (see vercel.json).
+# In Render: New → Blueprint → pick this repository. You will be asked for HOST_PASSWORD
+# and CORS_ORIGINS (your Vercel URL, e.g. https://video-call-app.vercel.app).
 services:
   - type: web
     name: video-call-app
@@ -7,8 +9,9 @@ services:
     plan: free # free instances sleep after 15 min idle; "starter" stays awake
     # Call state lives in memory in one process: never run more than one instance.
     numInstances: 1
-    # Do not set NODE_ENV here: `npm ci` would skip the build tools. The start script sets it.
-    buildCommand: npm ci && npm run build
+    # Backend only: Node runs the TypeScript directly, so there is nothing to build.
+    # Do not set NODE_ENV here; the start script sets it.
+    buildCommand: npm ci
     startCommand: npm run start -w server
     healthCheckPath: /api/health
     autoDeploy: true # note: every deploy restarts the server and ends a call in progress
@@ -17,6 +20,8 @@ services:
         value: '26'
       - key: HOST_PASSWORD
         sync: false # entered in the Render dashboard, never stored in git
+      - key: CORS_ORIGINS
+        sync: false # the Vercel frontend URL(s), comma-separated, e.g. https://video-call-app.vercel.app
       - key: TRUST_PROXY
         value: 'true' # Render's proxy is in front: needed for HTTPS detection and rate limiting
       # Google's public STUN servers let browsers on different networks find each other.

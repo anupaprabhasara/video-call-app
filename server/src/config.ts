@@ -15,6 +15,11 @@ export interface Config {
   joinTimeoutMs: number
   /** STUN/TURN servers handed to the browsers. Empty works on localhost and LAN. */
   iceServers: IceServer[]
+  /**
+   * Frontends on other domains allowed to use the API and WebSocket, e.g.
+   * https://my-app.vercel.app. Empty when the backend serves the frontend itself.
+   */
+  allowedOrigins: string[]
   /** Set when running behind a reverse proxy (e.g. Caddy), so client IPs are read correctly. */
   trustProxy: boolean
   /** Built frontend to serve in production; unused in development (Vite serves it). */
@@ -37,6 +42,25 @@ function positive(env: NodeJS.ProcessEnv, name: string, fallback: number): numbe
     throw new Error(`${name} must be a positive number, got "${raw}".`)
   }
   return value
+}
+
+/** Exact origins only (scheme + host + port), so a typo cannot silently allow too much. */
+function originsFromEnv(env: NodeJS.ProcessEnv): string[] {
+  return list(env.CORS_ORIGINS).map((value) => {
+    const trimmed = value.replace(/\/+$/, '')
+    let origin: string
+    try {
+      origin = new URL(trimmed).origin
+    } catch {
+      throw new Error(`CORS_ORIGINS has an invalid URL: "${value}".`)
+    }
+    if (origin !== trimmed) {
+      throw new Error(
+        `CORS_ORIGINS entries must be origins like https://app.vercel.app, got "${value}".`,
+      )
+    }
+    return origin
+  })
 }
 
 function iceServersFromEnv(env: NodeJS.ProcessEnv): IceServer[] {
@@ -64,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     graceMs: positive(env, 'GRACE_SECONDS', 30) * 1000,
     joinTimeoutMs: positive(env, 'JOIN_TIMEOUT_SECONDS', 120) * 1000,
     iceServers: iceServersFromEnv(env),
+    allowedOrigins: originsFromEnv(env),
     trustProxy: env.TRUST_PROXY === 'true',
     clientDistDir: fileURLToPath(new URL('../../client/dist', import.meta.url)),
   }
