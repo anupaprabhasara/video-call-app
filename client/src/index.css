@@ -396,6 +396,12 @@ a:focus-visible {
   }
 }
 
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes drop {
   from {
     opacity: 0;
@@ -488,7 +494,8 @@ a:focus-visible {
   transition:
     top 0.4s var(--ease),
     bottom 0.4s var(--ease);
-  animation: rise 0.5s var(--ease) both;
+  /* Opacity only: transform belongs to dragging (see CornerDraggable.tsx) */
+  animation: fade-in 0.4s var(--ease) both;
 }
 
 .pip:active {
