@@ -3,3 +3,7 @@ dist
 .env
 .env.local
 *.log
+e2e/.dist
+e2e/.results
+e2e/.media
+playwright-report

@@ -1,10 +1,40 @@
-import { useCallback, useState } from 'react'
-import { Navigate, useNavigate, useParams } from 'react-router'
-import { api, ApiRequestError } from '../api.ts'
+import { type FormEvent, useCallback, useRef, useState } from 'react'
+import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { api, errorCode, newRequestId } from '../api.ts'
+import { usePreview } from '../call/usePreview.ts'
 import { Card, Loading } from '../components/Card.tsx'
+import { MediaPreview } from '../components/MediaPreview.tsx'
+import { NameField } from '../components/NameField.tsx'
+import { nameProblem, normalizeDisplayName } from '../names.ts'
+import type { InviteCheckResponse } from '../protocol.ts'
+import { savedName, sessionToken } from '../session.ts'
 import { useLoad } from '../useLoad.ts'
 
-type View = 'in-call' | 'ready' | 'used' | 'invalid' | 'unreachable'
+type View =
+  | { kind: 'ready'; max: number }
+  | { kind: 'same-call' }
+  | { kind: 'other-call' }
+  | { kind: 'full'; max: number }
+  | { kind: 'host-away' }
+  | { kind: 'invalid' }
+  | { kind: 'outdated' }
+  | { kind: 'unreachable' }
+
+function viewOf(check: InviteCheckResponse, inCall: boolean): View {
+  const max = check.limits?.maxParticipants ?? 6
+  if (inCall) return check.sameRoom ? { kind: 'same-call' } : { kind: 'other-call' }
+  if (check.valid) return { kind: 'ready', max }
+  switch (check.reason) {
+    case 'room_full':
+      return { kind: 'full', max }
+    case 'host_reconnecting':
+      return { kind: 'host-away' }
+    case 'upgrade_required':
+      return { kind: 'outdated' }
+    default:
+      return { kind: 'invalid' }
+  }
+}
 
 /** Landing page for an invite link: /join/:token */
 export function JoinPage() {
@@ -15,61 +45,72 @@ export function JoinPage() {
 
 function Join({ onRetry }: { onRetry: () => void }) {
   const { token = '' } = useParams()
-  const navigate = useNavigate()
-  const [busy, setBusy] = useState(false)
-  /** Set when joining fails, e.g. the link was used while this page was open. */
-  const [joinFailure, setJoinFailure] = useState<View | null>(null)
-
-  const checkInvite = useCallback(async (): Promise<View> => {
+  // Read-only check: never takes a place, never asks for the camera.
+  const check = useCallback(async (): Promise<View> => {
     const session = await api.session()
-    if (session.role) return 'in-call'
-    const invite = await api.checkInvite(token)
-    if (invite.valid) return 'ready'
-    return invite.reason === 'capacity_full' ? 'used' : 'invalid'
+    return viewOf(await api.checkInvite(token), session.role !== null)
   }, [token])
-  const loaded = useLoad(checkInvite)
-
-  async function join() {
-    setBusy(true)
-    try {
-      await api.join(token)
-      void navigate('/call', { replace: true })
-    } catch (e) {
-      const code = e instanceof ApiRequestError ? e.code : 'unknown'
-      setJoinFailure(
-        code === 'capacity_full' ? 'used' : code === 'invalid_invite' ? 'invalid' : 'unreachable',
-      )
-      setBusy(false)
-    }
-  }
+  const loaded = useLoad(check)
+  /** A join attempt failed: show that instead of the form. */
+  const [failure, setFailure] = useState<View | null>(null)
 
   if (loaded.status === 'loading') return <Loading />
-  const view = joinFailure ?? (loaded.status === 'done' ? loaded.data : 'unreachable')
+  const view = failure ?? (loaded.status === 'done' ? loaded.data : { kind: 'unreachable' as const })
 
-  switch (view) {
-    case 'in-call':
-      return <Navigate to="/call" replace />
+  const back = (
+    <Link className="button" to="/">
+      Back to Home
+    </Link>
+  )
+
+  switch (view.kind) {
     case 'ready':
+      return <JoinForm token={token} max={view.max} onFailure={setFailure} />
+    case 'same-call':
+      return <Navigate to="/call" replace />
+    case 'other-call':
       return (
-        <Card title="You’re invited to a video call">
-          <p>Your browser will ask to use your camera and microphone.</p>
-          <button type="button" className="button primary" onClick={join} disabled={busy}>
-            {busy ? 'Joining…' : 'Join call'}
-          </button>
+        <Card title="You’re already in a call">
+          <p>Leave your current call before joining another one. Your current call is still running.</p>
+          <Link className="button primary" to="/call">
+            Return to Call
+          </Link>
         </Card>
       )
-    case 'used':
+    case 'full':
       return (
-        <Card title="Capacity full">
-          <p>This invite link has already been used. Each link works only once.</p>
-          <p className="hint">Ask the host to send you a new link.</p>
+        <Card title="This call is full">
+          <p>Up to {view.max} people can join. You can try again when someone leaves.</p>
+          <button type="button" className="button primary" onClick={onRetry}>
+            Retry
+          </button>
+          {back}
+        </Card>
+      )
+    case 'host-away':
+      return (
+        <Card title="Host is reconnecting">
+          <p>New people can join once the host is back. This usually takes a few seconds.</p>
+          <button type="button" className="button primary" onClick={onRetry}>
+            Retry
+          </button>
+          {back}
         </Card>
       )
     case 'invalid':
       return (
-        <Card title="Invite link not valid">
-          <p>This link has expired or is no longer valid.</p>
-          <p className="hint">Ask the host to send you a new link.</p>
+        <Card title="Link not valid">
+          <p>This link is no longer valid. Ask the host for a new link.</p>
+          {back}
+        </Card>
+      )
+    case 'outdated':
+      return (
+        <Card title="Update needed">
+          <p>This page is out of date. Reload it to join the call.</p>
+          <button type="button" className="button primary" onClick={() => location.reload()}>
+            Reload
+          </button>
         </Card>
       )
     case 'unreachable':
@@ -82,4 +123,105 @@ function Join({ onRetry }: { onRetry: () => void }) {
         </Card>
       )
   }
+}
+
+function JoinForm({ token, max, onFailure }: { token: string; max: number; onFailure: (view: View) => void }) {
+  const navigate = useNavigate()
+  const preview = usePreview()
+  const [name, setName] = useState(savedName.get)
+  const [nameError, setNameError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const attempt = useRef<{ id: string; cancelled: boolean } | null>(null)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const problem = nameProblem(name)
+    setNameError(problem)
+    if (problem) return
+    setError(null)
+    setBusy(true)
+    const current = { id: newRequestId(), cancelled: false }
+    attempt.current = current
+
+    if (!(await preview.ensure())) {
+      setBusy(false)
+      return
+    }
+    if (current.cancelled) return
+    const displayName = normalizeDisplayName(name)!
+    try {
+      const auth = await api.join({ token, displayName, requestId: current.id, media: preview.choice })
+      if (current.cancelled) {
+        void api.release(auth.token)
+        return
+      }
+      sessionToken.set(auth.token)
+      savedName.set(displayName)
+      preview.handOff()
+      void navigate('/call', { replace: true })
+    } catch (e) {
+      if (current.cancelled) return
+      setBusy(false)
+      const code = errorCode(e)
+      if (code === 'invalid_name') return setNameError('Use letters, numbers or emoji.')
+      const failure: View | null =
+        code === 'room_full'
+          ? { kind: 'full', max }
+          : code === 'invalid_invite'
+            ? { kind: 'invalid' }
+            : code === 'host_reconnecting'
+              ? { kind: 'host-away' }
+              : code === 'already_in_call'
+                ? { kind: 'other-call' }
+                : code === 'upgrade_required'
+                  ? { kind: 'outdated' }
+                  : null
+      if (failure) {
+        preview.release()
+        return onFailure(failure)
+      }
+      setError(
+        code === 'too_many_attempts'
+          ? 'Too many attempts. Please wait a few minutes.'
+          : 'Can’t reach the server. Check your connection and try again.',
+      )
+    }
+  }
+
+  return (
+    <Card title="Join Call">
+      <form onSubmit={submit} className="form" noValidate>
+        <NameField value={name} onChange={(v) => (setName(v), setNameError(null))} error={nameError} autoFocus={!name} />
+        <MediaPreview preview={preview} name={name} />
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="button primary" disabled={busy}>
+          {busy ? (
+            <>
+              <span className="spinner small light" aria-hidden="true" /> Joining…
+            </>
+          ) : (
+            'Join Call'
+          )}
+        </button>
+        {busy && (
+          <button
+            type="button"
+            className="link-button cancel"
+            onClick={() => {
+              if (attempt.current) attempt.current.cancelled = true
+              setBusy(false)
+            }}
+          >
+            Cancel
+          </button>
+        )}
+      </form>
+    </Card>
+  )
 }

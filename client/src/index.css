@@ -137,10 +137,12 @@ p {
 /* ------------------------------------------------------------------ */
 
 .card,
-.overlay-card,
 .banner,
 .controls,
-.tile-label,
+.pill,
+.waiting-card,
+.sheet-body,
+.toast,
 .unblock {
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -153,10 +155,12 @@ p {
 
 @media (prefers-reduced-transparency: reduce) {
   .card,
-  .overlay-card,
   .banner,
   .controls,
-  .tile-label,
+  .pill,
+  .waiting-card,
+  .sheet-body,
+  .toast,
   .unblock {
     background: var(--surface);
     -webkit-backdrop-filter: none;
@@ -166,10 +170,12 @@ p {
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .card,
-  .overlay-card,
   .banner,
   .controls,
-  .tile-label,
+  .pill,
+  .waiting-card,
+  .sheet-body,
+  .toast,
   .unblock {
     background: var(--surface);
   }
@@ -271,6 +277,157 @@ input:focus-visible {
 }
 
 /* ------------------------------------------------------------------ */
+/* Start and join forms                                                */
+/* ------------------------------------------------------------------ */
+
+.form .lead {
+  margin: 0 0 0.4rem;
+  text-align: center;
+  color: var(--label-2);
+}
+
+.form input[aria-invalid='true'] {
+  border-color: var(--red);
+}
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 44px;
+  margin-top: 0.2rem;
+  padding: 0 0.25rem;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--label);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.disclosure-value {
+  display: block;
+  font-weight: 400;
+  color: var(--label-2);
+}
+
+.preview {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.preview-video {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  /* Short screens (phones in landscape): keep Join Call within reach. */
+  max-height: 38vh;
+  min-height: 132px;
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #1c1c1e;
+}
+
+.preview-video video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.preview-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  text-align: center;
+}
+
+.preview-empty .hint {
+  margin: 0;
+  color: rgb(235 235 245 / 0.7);
+}
+
+.preview-empty .button {
+  color: #fff;
+  background: rgb(255 255 255 / 0.18);
+}
+
+.preview-note {
+  position: absolute;
+  left: 0.6rem;
+  bottom: 0.6rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgb(0 0 0 / 0.5);
+  border-radius: 999px;
+}
+
+.preview-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0 0.8rem;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--label);
+  background: var(--fill);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.chip svg {
+  width: 18px;
+  height: 18px;
+}
+
+.chip.off {
+  color: var(--bg);
+  background: var(--label);
+}
+
+.chip:disabled {
+  opacity: 0.5;
+}
+
+.preview-problem .error,
+.preview-problem .hint {
+  margin: 0 0 0.3rem;
+  font-size: 14px;
+}
+
+.cancel {
+  justify-self: center;
+  margin-top: 0.3rem;
+}
+
+.invite-entry {
+  margin: 1.1rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--fill-2);
+}
+
+p.invite-entry {
+  margin-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* Buttons                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -333,6 +490,30 @@ input:focus-visible {
 
 .link-button:disabled {
   opacity: 0.4;
+}
+
+.button.small {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+.button.destructive {
+  color: #fff;
+  background: var(--red);
+}
+
+.button.destructive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 88%, #fff);
+}
+
+.spinner.light {
+  color: rgb(255 255 255 / 0.85);
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline-offset: 2px;
 }
 
 /* No double-tap zoom delay on buttons */
@@ -416,6 +597,7 @@ a:focus-visible {
 .call {
   /* Over live video the blur is redrawn every frame: keep it light for phones. */
   --glass-blur: blur(18px) saturate(160%);
+  --label-bottom: 0.6rem;
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -426,53 +608,323 @@ a:focus-visible {
 }
 
 .tile,
-.controls {
+.controls,
+.call-header {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
 }
 
-.stage {
+.stage,
+.tiles {
   position: absolute;
   inset: 0;
+}
+
+/* Every tile is placed by callLayout.ts; changing layout only moves it. */
+.tile-placed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transition:
+    transform 0.35s var(--ease),
+    width 0.35s var(--ease),
+    height 0.35s var(--ease),
+    border-radius 0.35s var(--ease);
 }
 
 .tile {
-  position: relative;
   overflow: hidden;
-  background: var(--surface);
+  background: #1c1c1e;
+  border-radius: 20px;
 }
 
-.tile video {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-}
-
-.tile video[hidden] {
-  display: none;
-}
-
-.tile-remote {
-  position: absolute;
-  inset: 0;
+.tile-full {
+  border-radius: 0;
   background: radial-gradient(60rem 40rem at 50% 30%, #1c1c22, #000 70%);
 }
 
-.tile-remote video {
-  object-fit: contain;
+.tile-thumb {
+  border-radius: 14px;
+}
+
+.tile-video,
+.tile-video video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tile-video[hidden] {
+  display: none;
+}
+
+.tile video {
+  display: block;
   background: #000;
 }
 
-.tile-remote.fill video {
+.fit-cover {
   object-fit: cover;
 }
 
+.fit-contain {
+  object-fit: contain;
+}
+
+/* Speaking: a restrained outline, plus the bars icon in the name tag. */
+.tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0 transparent;
+  transition: box-shadow 0.25s;
+  pointer-events: none;
+}
+
+.tile.speaking::after {
+  box-shadow: inset 0 0 0 3px rgb(48 209 88 / 0.9);
+}
+
+.tile-full.speaking::after {
+  box-shadow: none;
+}
+
+.speaking-icon {
+  flex: none;
+  fill: #30d158;
+}
+
+.speaking-icon rect {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: talk 0.9s ease-in-out infinite;
+}
+
+.speaking-icon rect:nth-child(2) {
+  animation-delay: -0.3s;
+}
+
+.speaking-icon rect:nth-child(3) {
+  animation-delay: -0.6s;
+}
+
+@keyframes talk {
+  50% {
+    transform: scaleY(0.55);
+  }
+}
+
+.mirrored {
+  transform: scaleX(-1);
+}
+
+.tile-placeholder {
+  position: absolute;
+  inset: 0;
+  background: inherit;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.6rem;
+  color: var(--label-2);
+  text-align: center;
+}
+
+.tile-placeholder p {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* Initials, like a contact without a photo; a stable color per person. */
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  aspect-ratio: 1;
+  font-size: 28px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(180deg, hsl(var(--hue, 220) 45% 58%), hsl(var(--hue, 220) 40% 40%));
+  border-radius: 50%;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+}
+
+.tile-full .avatar {
+  width: 96px;
+  font-size: 38px;
+}
+
+.tile-pip .avatar,
+.tile-thumb .avatar {
+  width: 40px;
+  font-size: 16px;
+  box-shadow: none;
+}
+
+.avatar.small {
+  flex: none;
+  width: 36px;
+  font-size: 14px;
+  box-shadow: none;
+}
+
+/* Name at the lower edge, over a subtle gradient: readable on any video. */
+.tile-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 1.6rem 0.75rem var(--label-bottom);
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
+  background: linear-gradient(to top, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.2) 60%, transparent);
+  pointer-events: none;
+  transition:
+    opacity 0.3s,
+    padding-bottom 0.4s var(--ease);
+}
+
+.tile-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One person on the whole screen: the name sits just above the control bar. */
+.tile-full .tile-label {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-bottom: calc(var(--controls-height) + 0.4rem);
+  font-size: 16px;
+}
+
+.controls-hidden .tile-full .tile-label {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.mode-solo .tile-full .tile-label {
+  display: none;
+}
+
+.tile-thumb .tile-label,
+.tile-pip .tile-label {
+  padding: 1rem 0.45rem 0.35rem;
+  font-size: 12px;
+}
+
+.host-badge {
+  flex: none;
+  padding: 0.05rem 0.4rem;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #000;
+  text-shadow: none;
+  background: rgb(255 255 255 / 0.85);
+  border-radius: 6px;
+}
+
+.tile-thumb .host-badge,
+.tile-pip .host-badge {
+  display: none;
+}
+
+.people-list .host-badge {
+  color: var(--bg);
+  background: var(--label);
+}
+
+.muted-badge {
+  display: inline-flex;
+  flex: none;
+  color: #fff;
+}
+
+.muted-badge svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Connecting / reconnecting / video paused: a small chip, video dimmed. */
+.tile-status {
+  position: absolute;
+  top: 0.6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: calc(100% - 1rem);
+  padding: 0.25rem 0.7rem;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff;
+  background: rgb(0 0 0 / 0.55);
+  border-radius: 999px;
+}
+
+.tile-full .tile-status {
+  top: calc(var(--header-height) + 3rem);
+}
+
+.status-reconnecting .tile-video,
+.status-connecting .tile-video {
+  opacity: 0.55;
+}
+
+.tile-thumb .tile-status,
+.tile-pip .tile-status {
+  top: 0.3rem;
+  padding: 0.15rem 0.45rem;
+  font-size: 11px;
+}
+
+.tile-pin {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: #fff;
+  background: rgb(0 0 0 / 0.45);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.tile:hover .tile-pin,
+.tile-pin:focus-visible,
+.tile-pin.on,
+.call:not(.controls-hidden) .tile-pin {
+  opacity: 1;
+}
+
+.controls-hidden .tile-pin:not(.on) {
+  visibility: hidden;
+}
+
+.tile-thumb .tile-pin {
+  display: none;
+}
+
 /*
- * Our own camera: a floating rounded tile in a corner, draggable (see
- * CornerDraggable.tsx). Bottom corners sit above the control bar and top
- * corners below the name tag; both move in when those hide.
+ * Two people: our own camera is a floating rounded tile in a corner, draggable
+ * (see CornerDraggable.tsx). Bottom corners sit above the control bar and top
+ * corners below the header; both move in when those hide.
  */
 .call {
   --pip-x: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
@@ -537,6 +989,7 @@ a:focus-visible {
 }
 
 .tile-pip {
+  position: relative;
   width: 100%;
   height: 100%;
   border: 1px solid rgb(255 255 255 / 0.18);
@@ -544,88 +997,49 @@ a:focus-visible {
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
 }
 
-.mirrored {
-  transform: scaleX(-1);
-}
-
-.tile-placeholder {
+/* Header: people count (opens People) and, for the host, Invite. */
+.call-header {
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 0.75rem;
-  color: var(--label-2);
-  text-align: center;
+  top: max(0.75rem, env(safe-area-inset-top));
+  left: max(0.75rem, env(safe-area-inset-left));
+  right: max(0.75rem, env(safe-area-inset-right));
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  z-index: 4;
+  pointer-events: none;
+  transition: opacity 0.3s;
 }
 
-.tile-placeholder p {
-  margin: 0;
-  font-size: 15px;
+.call-header > * {
+  pointer-events: auto;
 }
 
-/* Monogram, like a contact without a photo */
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 96px;
-  height: 96px;
-  font-size: 40px;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(180deg, #a3a8b3, #6e737d);
-  border-radius: 50%;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.4);
-}
-
-.tile-pip .avatar {
-  width: 44px;
-  height: 44px;
-  font-size: 19px;
-}
-
-.tile-pip .tile-placeholder p {
-  font-size: 12px;
-}
-
-.tile-label {
-  position: absolute;
-  left: 0.6rem;
-  bottom: 0.6rem;
+.pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.25rem 0.7rem;
-  font-size: 13px;
-  font-weight: 600;
-  border-radius: 999px;
-}
-
-.tile-remote .tile-label {
-  top: max(1rem, env(safe-area-inset-top));
-  bottom: auto;
-  left: max(1rem, env(safe-area-inset-left));
-  transition: opacity 0.3s;
-  padding: 0.35rem 0.85rem;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0 1rem;
+  font: inherit;
   font-size: 15px;
+  font-weight: 600;
+  color: var(--label);
+  border-radius: 999px;
+  cursor: pointer;
 }
 
-/* Too small to need glass, and it sits on our own moving video. */
-.tile-pip .tile-label {
-  background: rgb(0 0 0 / 0.5);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: none;
+.pill:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
-.muted-badge {
-  display: inline-flex;
-  color: var(--red);
-}
-
-.muted-badge svg {
-  width: 15px;
-  height: 15px;
+.controls-hidden .call-header {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.3s,
+    visibility 0s linear 0.3s;
 }
 
 .unblock {
@@ -634,92 +1048,113 @@ a:focus-visible {
   top: 50%;
   transform: translate(-50%, -50%);
   color: var(--label);
-  z-index: 3;
+  z-index: 5;
 }
 
 .unblock:active:not(:disabled) {
   transform: translate(-50%, -50%) scale(0.96);
 }
 
-/* Overlays on top of the remote video */
-
-.overlay {
+/* Status pills, like notifications dropping in under the header */
+.banners {
   position: absolute;
-  inset: 0;
-  display: flex;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
-    calc(max(1.25rem, env(safe-area-inset-bottom)) + 92px) max(1rem, env(safe-area-inset-left));
-  background: rgb(0 0 0 / 0.3);
-  z-index: 1;
-}
-
-.overlay-card {
-  width: min(100%, 26rem);
-  margin: auto;
-  padding: 1.5rem;
-  border-radius: 34px;
-  animation: rise 0.55s var(--ease) both;
-}
-
-.overlay-card p {
-  color: var(--label-2);
-}
-
-.overlay-card .button {
-  width: 100%;
-}
-
-/* Status pill, like a notification dropping in under the name */
-.banner {
-  position: absolute;
-  top: calc(max(1rem, env(safe-area-inset-top)) + 3.25rem);
+  top: calc(var(--header-height) + 0.25rem);
   left: 50%;
   transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  width: max-content;
+  max-width: calc(100% - 2rem);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.banner {
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
-  width: max-content;
-  max-width: calc(100% - 2rem);
+  max-width: 100%;
   padding: 0.6rem 1.1rem;
   font-size: 15px;
   font-weight: 500;
   border-radius: 999px;
-  z-index: 3;
-  animation: drop 0.45s var(--ease) both;
+  animation: drop-in 0.45s var(--ease) both;
 }
 
-.invite-panel h2 {
-  margin-bottom: 0.3rem;
+.banner.subtle {
+  font-size: 14px;
+  color: var(--label-2);
+  border-radius: 20px;
 }
 
-.invite-panel .hint {
-  margin-bottom: 1rem;
+.banner.problem {
+  flex-wrap: wrap;
+  justify-content: center;
+  border-radius: 22px;
+  text-align: center;
+  pointer-events: auto;
 }
 
-.invite-link {
-  display: grid;
-  gap: 0.6rem;
+.banner-actions {
+  display: inline-flex;
+  gap: 1rem;
+}
+
+.announcer:empty {
+  display: none;
+}
+
+.toast {
+  padding: 0.5rem 1rem;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 999px;
+  animation: drop-in 0.35s var(--ease) both;
+}
+
+/* Alone in the call: your preview plus a compact invite prompt. */
+.waiting {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--controls-height) + 0.75rem);
+  display: flex;
+  justify-content: center;
+  padding: 0 max(1rem, env(safe-area-inset-left));
+  z-index: 2;
+  pointer-events: none;
+}
+
+@media (min-aspect-ratio: 1/1) and (min-height: 501px) {
+  .waiting {
+    top: 0;
+    bottom: 0;
+    align-items: center;
+  }
+}
+
+.waiting-card {
+  width: min(100%, 22rem);
+  padding: 1.1rem 1.25rem 1.25rem;
+  text-align: center;
+  border-radius: 28px;
+  pointer-events: auto;
+  animation: rise 0.55s var(--ease) both;
+}
+
+.waiting-title {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+
+.waiting-card .hint {
   margin-bottom: 0.9rem;
 }
 
-.invite-link input {
-  font-size: 17px;
-  text-overflow: ellipsis;
-}
-
-.invite-actions {
-  display: flex;
-  gap: 0.6rem;
-}
-
-.invite-actions .button {
-  flex: 1;
-}
-
-.invite-panel .error {
-  margin: 0.75rem 0 0;
+.waiting-card .button {
+  width: 100%;
 }
 
 /* Floating glass control bar */
@@ -741,9 +1176,8 @@ a:focus-visible {
 }
 
 /*
- * Connected call, no recent touch: controls and name tag step aside. Once
- * faded, the bar is hidden for real: no invisible tap targets, no tab stops,
- * no blur work over the video.
+ * No recent touch: controls and header step aside. Once faded, the bar is
+ * hidden for real: no invisible tap targets, no tab stops, no blur work.
  */
 .controls-hidden .controls {
   opacity: 0;
@@ -754,11 +1188,6 @@ a:focus-visible {
     transform 0.4s var(--ease),
     visibility 0s linear 0.4s;
 }
-
-.controls-hidden .tile-remote .tile-label {
-  opacity: 0;
-}
-
 
 .control {
   display: grid;
@@ -797,6 +1226,11 @@ a:focus-visible {
   background: #fff;
 }
 
+/* Leave/End is set apart from the toggles. */
+.control.leave {
+  margin-left: 6px;
+}
+
 .control.leave,
 .control.leave:hover:not(:disabled) {
   background: var(--red);
@@ -810,6 +1244,218 @@ a:focus-visible {
 .control:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sheets: bottom sheet on phones, compact panel on wider screens      */
+/* ------------------------------------------------------------------ */
+
+.sheet {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto 0 0;
+  padding: 0;
+  color: var(--label);
+  background: none;
+  border: 0;
+  overflow: visible;
+}
+
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+.sheet[open] .sheet-body {
+  animation: sheet-up 0.4s var(--ease) both;
+}
+
+.sheet-body {
+  max-height: min(85dvh, 40rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.6rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  border-radius: 28px 28px 0 0;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.sheet-body h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.sheet-body p {
+  margin: 0;
+}
+
+.sheet-body > .button {
+  width: 100%;
+}
+
+.sheet-grabber {
+  justify-self: center;
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--label-3);
+}
+
+@media (min-width: 700px) {
+  .sheet {
+    width: 24rem;
+    margin: auto;
+  }
+
+  .sheet-start {
+    margin: calc(env(safe-area-inset-top) + 4.5rem) auto auto max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .sheet-body {
+    border-radius: 26px;
+    padding-bottom: 1.25rem;
+  }
+
+  .sheet-grabber {
+    display: none;
+  }
+
+  .sheet[open] .sheet-body {
+    animation: rise 0.35s var(--ease) both;
+  }
+}
+
+.people-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 56px;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--fill);
+}
+
+.people-list li:last-child {
+  border-bottom: 0;
+}
+
+.person {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.person-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.person-name .you {
+  font-weight: 400;
+  color: var(--label-2);
+}
+
+.person-status {
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.person-media {
+  display: inline-flex;
+  gap: 0.35rem;
+  color: var(--label-2);
+}
+
+.person-media svg {
+  width: 18px;
+  height: 18px;
+}
+
+.person-media .off {
+  color: var(--red);
+}
+
+.confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+/* Invite */
+
+.invite-panel {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.invite-panel p {
+  margin: 0;
+}
+
+.occupancy {
+  font-size: 15px;
+  color: var(--label-2);
+}
+
+.occupancy strong {
+  color: var(--label);
+}
+
+.occupancy.full strong {
+  color: var(--red);
+}
+
+.invite-link {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.invite-link input {
+  font-size: 17px;
+  text-overflow: ellipsis;
+}
+
+.invite-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.invite-actions .button {
+  flex: 1;
+}
+
+.invite-replace {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--fill);
+}
+
+.invite-replace .confirm p {
+  margin-bottom: 0.6rem;
+  font-size: 15px;
+  color: var(--label-2);
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
 }
 
 /* Small phones */
@@ -830,6 +1476,11 @@ a:focus-visible {
   .card {
     padding: 1.5rem 1.1rem 1.1rem;
     border-radius: 28px;
+  }
+
+  .toast,
+  .banner {
+    white-space: normal;
   }
 }
 
@@ -872,35 +1523,31 @@ a:focus-visible {
     aspect-ratio: 4 / 3;
   }
 
-  .tile-remote .tile-label {
-    top: max(0.6rem, env(safe-area-inset-top));
+  .call-header {
+    top: max(0.5rem, env(safe-area-inset-top));
   }
 
-  .banner {
-    top: calc(max(0.6rem, env(safe-area-inset-top)) + 2.6rem);
+  .pill {
+    min-height: 36px;
+    padding: 0 0.8rem;
   }
 
-  .overlay {
-    padding-bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + 66px);
+  .waiting-card {
+    padding: 0.8rem 1rem 1rem;
   }
 
-  .overlay-card {
-    padding: 1rem 1.25rem;
-    border-radius: 26px;
+  .waiting-card .hint {
+    display: none;
   }
 
-  .overlay-card h2 {
-    font-size: 19px;
-  }
-
-  .invite-panel .hint {
-    margin-bottom: 0.6rem;
+  .tile-label {
+    padding: 1rem 0.5rem 0.35rem;
+    font-size: 12px;
   }
 
   .avatar {
-    width: 72px;
-    height: 72px;
-    font-size: 30px;
+    width: 48px;
+    font-size: 19px;
   }
 
   .page {
@@ -931,9 +1578,12 @@ a:focus-visible {
   }
 
   .card,
-  .overlay-card,
   .banner,
-  .pip {
+  .toast,
+  .waiting-card,
+  .pip,
+  .sheet[open] .sheet-body,
+  .speaking-icon rect {
     animation: none;
   }
 
@@ -941,7 +1591,10 @@ a:focus-visible {
   .control,
   .controls,
   .pip,
-  .tile-label {
+  .tile-placed,
+  .tile-label,
+  .tile::after,
+  .call-header {
     transition: none;
   }
 }

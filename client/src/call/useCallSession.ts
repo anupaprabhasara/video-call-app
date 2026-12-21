@@ -1,18 +1,23 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { MediaState } from '../protocol.ts'
 import { CallSession, type CallState } from './CallSession.ts'
 
 /**
  * Starts a call when the component mounts and tears it down on unmount.
- * CallSession can be restarted after destroy(), which is what React's
- * StrictMode does in development (mount, unmount, mount).
+ * Starting waits one tick, so React StrictMode's mount–unmount–mount in
+ * development starts the call (and opens the camera) only once.
  */
-export function useCallSession(): { session: CallSession; state: CallState } {
+export function useCallSession(media: MediaState): { session: CallSession; state: CallState } {
   const [session] = useState(() => new CallSession())
+  const [initialMedia] = useState(media)
 
   useEffect(() => {
-    void session.start()
-    return () => session.destroy()
-  }, [session])
+    const timer = setTimeout(() => void session.start(initialMedia))
+    return () => {
+      clearTimeout(timer)
+      session.destroy()
+    }
+  }, [session, initialMedia])
 
   const state = useSyncExternalStore(session.subscribe, session.getState)
   return { session, state }

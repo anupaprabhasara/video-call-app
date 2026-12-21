@@ -1,10 +1,13 @@
 // Typed wrappers around the backend's HTTP API.
-import type {
-  ApiErrorCode,
-  AuthResponse,
-  InviteCheckResponse,
-  InviteResponse,
-  SessionResponse,
+import {
+  type ApiErrorCode,
+  type AuthResponse,
+  type InviteCheckResponse,
+  type InviteResponse,
+  type MediaState,
+  PROTOCOL_HEADER,
+  PROTOCOL_VERSION,
+  type SessionResponse,
 } from './protocol.ts'
 import { sessionToken } from './session.ts'
 
@@ -20,21 +23,31 @@ export function signalingUrl(): string {
   return `${protocol}//${location.host}/ws`
 }
 
+export type ErrorCode = ApiErrorCode | 'network_error' | 'unknown'
+
 export class ApiRequestError extends Error {
-  readonly code: ApiErrorCode | 'network_error' | 'unknown'
+  readonly code: ErrorCode
   readonly status: number
 
-  constructor(code: ApiRequestError['code'], status: number) {
+  constructor(code: ErrorCode, status: number) {
     super(code)
     this.code = code
     this.status = status
   }
 }
 
-async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+export function errorCode(error: unknown): ErrorCode {
+  return error instanceof ApiRequestError ? error.code : 'unknown'
+}
+
+async function request<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+  token: string | null = sessionToken.get(),
+): Promise<T> {
   const url = API_URL + path
-  const headers: Record<string, string> = {}
-  const token = sessionToken.get()
+  const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
   if (token) headers.Authorization = `Bearer ${token}`
   if (method === 'POST') headers['Content-Type'] = 'application/json'
 
@@ -49,7 +62,7 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
   } catch (error) {
     // Offline, backend down, or blocked by CORS (the backend's CORS_ORIGINS lacks this site).
     console.error(
-      `Request to ${url} failed. Is the backend up, and does its CORS_ORIGINS include ${location.origin}?`,
+      `Request to ${API_URL || location.origin}${path.replace(/\/invite\/.*/, '/invite/…')} failed. Is the backend up, and does its CORS_ORIGINS include ${location.origin}?`,
       error,
     )
     throw new ApiRequestError('network_error', 0)
@@ -59,17 +72,32 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
   const data = await res.json().catch(() => undefined)
   if (data === undefined) {
     // Typically VITE_API_URL is wrong, so the request reached a web page instead of the API.
-    console.error(`${url} did not return JSON (HTTP ${res.status}). Check VITE_API_URL.`)
+    console.error(`The backend did not return JSON (HTTP ${res.status}). Check VITE_API_URL.`)
     throw new ApiRequestError('unknown', res.status)
   }
   if (!res.ok) throw new ApiRequestError(data?.error ?? 'unknown', res.status)
   return data as T
 }
 
-async function authenticate(path: string, body: unknown): Promise<AuthResponse> {
-  const result = await request<AuthResponse>('POST', path, body)
-  sessionToken.set(result.token)
-  return result
+/** Random ID for one admission attempt: a retry after a timeout sends the same one. */
+export function newRequestId(): string {
+  return crypto.randomUUID()
+}
+
+/**
+ * Retries an admission once if the network failed (a sleeping server can drop
+ * the first request). The same requestId makes the retry safe: the server
+ * returns the seat it already reserved instead of taking a second one.
+ * The caller stores the token (sessionToken.set) only once it goes ahead, so
+ * a cancelled attempt can never replace the session of a newer one.
+ */
+async function admit(path: string, body: unknown): Promise<AuthResponse> {
+  try {
+    return await request<AuthResponse>('POST', path, body)
+  } catch (error) {
+    if (errorCode(error) !== 'network_error') throw error
+    return request<AuthResponse>('POST', path, body)
+  }
 }
 
 export const api = {
@@ -79,11 +107,13 @@ export const api = {
     if (!session.role) sessionToken.clear()
     return session
   },
-  login: (password: string) => authenticate('/api/login', { password }),
-  createInvite: () => request<InviteResponse>('POST', '/api/invite'),
+  login: (body: { password: string; displayName: string; requestId: string; media: MediaState }) =>
+    admit('/api/login', body),
+  invite: (replace = false) => request<InviteResponse>('POST', '/api/invite', { replace }),
   checkInvite: (token: string) =>
     request<InviteCheckResponse>('GET', `/api/invite/${encodeURIComponent(token)}`),
-  join: (token: string) => authenticate('/api/join', { token }),
+  join: (body: { token: string; displayName: string; requestId: string; media: MediaState }) =>
+    admit('/api/join', body),
   async leave(): Promise<void> {
     try {
       await request<null>('POST', '/api/leave')
@@ -91,4 +121,6 @@ export const api = {
       sessionToken.clear()
     }
   },
+  /** Gives back a place reserved by an attempt the user cancelled. */
+  release: (token: string) => request<null>('POST', '/api/leave', {}, token).catch(() => {}),
 }

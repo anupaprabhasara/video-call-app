@@ -91,3 +91,56 @@ export function CopyIcon() {
     </Icon>
   )
 }
+
+/** Two heads: the people in the call. */
+export function PeopleIcon() {
+  return (
+    <Icon width="18" height="18">
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8" />
+      <path d="M18.5 14.3A6.5 6.5 0 0 1 21.5 20" />
+    </Icon>
+  )
+}
+
+/** A head with a plus: invite people. */
+export function InviteIcon() {
+  return (
+    <Icon width="18" height="18">
+      <circle cx="10" cy="8" r="3.5" />
+      <path d="M3.5 20a6.5 6.5 0 0 1 11.6-4" />
+      <path d="M19 14v6M16 17h6" />
+    </Icon>
+  )
+}
+
+/** A push pin: keep this person on the main stage. */
+export function PinIcon({ off }: { off?: boolean }) {
+  return (
+    <Icon width="16" height="16">
+      <path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z" />
+      <path d="M12 14v6" />
+      {off && <path d="M4 4l16 16" />}
+    </Icon>
+  )
+}
+
+/** Three bars: this person is speaking (a cue that does not rely on color). */
+export function SpeakingIcon() {
+  return (
+    <svg className="speaking-icon" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <rect x="1" y="4" width="3" height="6" rx="1.5" />
+      <rect x="5.5" y="1.5" width="3" height="11" rx="1.5" />
+      <rect x="10" y="4" width="3" height="6" rx="1.5" />
+    </svg>
+  )
+}
+
+export function ChevronIcon({ open }: { open?: boolean }) {
+  return (
+    <Icon width="16" height="16" style={{ transform: open ? 'rotate(180deg)' : undefined }}>
+      <path d="M6 9l6 6 6-6" />
+    </Icon>
+  )
+}

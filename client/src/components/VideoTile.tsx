@@ -1,46 +1,51 @@
-import { useEffect, useRef, useState } from 'react'
-import { CameraIcon, MicIcon } from './Icons.tsx'
+import { type CSSProperties, type MouseEvent, useEffect, useRef, useState } from 'react'
+import { avatarHue, initials } from '../names.ts'
+import { CameraIcon, MicIcon, PinIcon, SpeakingIcon } from './Icons.tsx'
 
-interface VideoTileProps {
-  stream: MediaStream | null
-  label: string
-  /** Our own preview: muted, so we do not hear ourselves. */
-  self?: boolean
-  /** Flip horizontally, like a mirror (front camera only). */
-  mirrored?: boolean
-  cameraOff?: boolean
-  micOff?: boolean
-  className?: string
-}
-
-export function VideoTile({
+/**
+ * Just the picture. Always muted: sound is played once per person by
+ * RemoteAudio, so moving or hiding a tile never interrupts or doubles audio.
+ */
+export function VideoSurface({
   stream,
-  label,
-  self = false,
   mirrored = false,
-  cameraOff = false,
-  micOff = false,
-  className = '',
-}: VideoTileProps) {
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const [blocked, setBlocked] = useState(false)
+  fit = 'cover',
+  onPicture,
+}: {
+  stream: MediaStream | null
+  mirrored?: boolean
+  fit?: 'cover' | 'contain'
+  /** Told whether a frame is on screen yet (black until the first one arrives). */
+  onPicture?: (showing: boolean) => void
+}) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const report = useRef(onPicture)
+  report.current = onPicture
 
   useEffect(() => {
-    const video = videoRef.current
+    const video = ref.current
     if (!video) return
+    const update = () => report.current?.(video.readyState >= 2 && video.videoWidth > 0)
+    const events = ['loadeddata', 'resize', 'playing', 'emptied'] as const
+    for (const name of events) video.addEventListener(name, update)
+    update()
+    return () => {
+      for (const name of events) video.removeEventListener(name, update)
+    }
+  }, [])
+
+  useEffect(() => {
+    const video = ref.current
+    if (!video || video.srcObject === stream) return
     video.srcObject = stream
-    if (!stream) return
-    // Browsers may block playback with sound until the user interacts (e.g. after a refresh).
-    video.play().then(
-      () => setBlocked(false),
-      (error: DOMException) => setBlocked(error.name === 'NotAllowedError'),
-    )
+    report.current?.(false)
+    if (stream) video.play().catch(() => {}) // muted video may always autoplay
   }, [stream])
 
   // Phones pause video when the browser goes to the background; resume on return.
   useEffect(() => {
     const resume = () => {
-      const video = videoRef.current
+      const video = ref.current
       if (document.visibilityState === 'visible' && video?.srcObject && video.paused) {
         video.play().catch(() => {})
       }
@@ -49,53 +54,160 @@ export function VideoTile({
     return () => document.removeEventListener('visibilitychange', resume)
   }, [])
 
-  const showVideo = stream !== null && !cameraOff
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      className={`${mirrored ? 'mirrored' : ''} fit-${fit}`}
+      aria-hidden="true"
+    />
+  )
+}
+
+export type TileStatus = 'live' | 'connecting' | 'reconnecting' | 'paused'
+
+export interface VideoTileProps {
+  id: string
+  stream: MediaStream | null
+  /** "You" for yourself, otherwise the person's label ("Alex (2)"). */
+  label: string
+  /** Full name, for the tooltip and screen readers. */
+  fullName: string
+  /** Name the initials come from (without the "(2)"). */
+  name?: string
+  host?: boolean
+  self?: boolean
+  mirrored?: boolean
+  micOff?: boolean
+  cameraOff?: boolean
+  status?: TileStatus
+  speaking?: boolean
+  fit?: 'cover' | 'contain'
+  /** thumb: pinned-mode strip; pip: the floating self-view; full: edge to edge. */
+  size?: 'full' | 'grid' | 'thumb' | 'pip'
+  pinned?: boolean
+  onTogglePin?: () => void
+  className?: string
+  style?: CSSProperties
+  onDoubleClick?: (event: MouseEvent) => void
+}
+
+const STATUS_TEXT: Record<Exclude<TileStatus, 'live'>, string> = {
+  connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
+  paused: 'Video paused',
+}
+
+export function VideoTile({
+  id,
+  stream,
+  label,
+  fullName,
+  name,
+  host = false,
+  self = false,
+  mirrored = false,
+  micOff = false,
+  cameraOff = false,
+  status = 'live',
+  speaking = false,
+  fit = 'cover',
+  size = 'grid',
+  pinned = false,
+  onTogglePin,
+  className = '',
+  style,
+  onDoubleClick,
+}: VideoTileProps) {
+  const [picture, setPicture] = useState(false)
+  const hasVideo = stream !== null && stream.getVideoTracks().length > 0 && !cameraOff && status !== 'paused'
+  const description = [
+    self ? `You (${fullName})` : fullName,
+    host && 'host',
+    micOff && 'muted',
+    cameraOff && 'camera off',
+    status !== 'live' && STATUS_TEXT[status].replace('…', ''),
+    speaking && 'speaking',
+  ]
+    .filter(Boolean)
+    .join(', ')
 
   return (
-    <div className={`tile ${className}`}>
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted={self}
-        className={mirrored ? 'mirrored' : undefined}
-        hidden={!showVideo}
-      />
-      {!showVideo && (
-        <div className="tile-placeholder">
-          <span className="avatar" aria-hidden="true">
-            {label.slice(0, 1).toUpperCase()}
+    <div
+      className={`tile tile-${size} ${speaking ? 'speaking' : ''} ${status !== 'live' ? `status-${status}` : ''} ${className}`}
+      style={style}
+      role="group"
+      aria-label={description}
+      data-tile-id={id}
+      data-self={self || undefined}
+      onDoubleClick={onDoubleClick}
+    >
+      {/* Kept mounted while the camera is off, so turning it back on shows instantly. */}
+      <div className="tile-video" hidden={!hasVideo}>
+        <VideoSurface stream={stream} mirrored={mirrored} fit={fit} onPicture={setPicture} />
+      </div>
+      {/* Until the first frame arrives the avatar stands in, rather than a black box. */}
+      {(!hasVideo || !picture) && (
+        <div className="tile-placeholder" aria-hidden="true">
+          <span className="avatar" style={{ '--hue': avatarHue(id) } as CSSProperties}>
+            {initials(name ?? fullName)}
           </span>
-          {cameraOff && <p>Camera is off</p>}
+          {size !== 'thumb' && size !== 'pip' && cameraOff && status === 'live' && <p>Camera off</p>}
         </div>
       )}
-      {/* No name tag before anyone is there */}
-      {stream && (
-        <div className="tile-label">
-          {micOff && (
-            <span className="muted-badge" title="Microphone off">
-              <MicIcon off />
-            </span>
-          )}
-          {cameraOff && (
-            <span className="muted-badge" title="Camera off">
-              <CameraIcon off />
-            </span>
-          )}
-          {label}
+      {status !== 'live' && (
+        <div className="tile-status" aria-hidden="true">
+          {status !== 'paused' && <span className="spinner small" />}
+          {STATUS_TEXT[status]}
         </div>
       )}
-      {blocked && (
+      <div className="tile-label" title={fullName} aria-hidden="true">
+        {speaking && !micOff && <SpeakingIcon />}
+        {micOff && (
+          <span className="muted-badge">
+            <MicIcon off />
+          </span>
+        )}
+        {cameraOff && size === 'full' && (
+          <span className="muted-badge">
+            <CameraIcon off />
+          </span>
+        )}
+        <span className="tile-name">{label}</span>
+        {host && <span className="host-badge">Host</span>}
+      </div>
+      {/* Pin is offered once someone is actually showing (the People sheet always has it). */}
+      {onTogglePin && (pinned || status === 'live') && (
         <button
           type="button"
-          className="button unblock"
-          onClick={() => {
-            void videoRef.current?.play().then(() => setBlocked(false))
+          className={`tile-pin ${pinned ? 'on' : ''}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            onTogglePin()
           }}
+          aria-pressed={pinned}
+          aria-label={pinned ? `Unpin ${fullName}` : `Pin ${fullName}`}
+          title={pinned ? 'Unpin' : 'Pin'}
         >
-          Tap to turn on sound
+          <PinIcon off={pinned} />
         </button>
       )}
     </div>
   )
+}
+
+/** Plays one person's audio, exactly once. Reports when the browser blocks autoplay. */
+export function RemoteAudio({ stream, onBlocked }: { stream: MediaStream; onBlocked: () => void }) {
+  const ref = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    const audio = ref.current
+    if (!audio) return
+    audio.srcObject = stream
+    audio.play().catch((error: DOMException) => {
+      if (error.name === 'NotAllowedError') onBlocked()
+    })
+  }, [stream, onBlocked])
+  return <audio ref={ref} autoPlay data-remote-audio />
 }
