@@ -1,10 +1,10 @@
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { api, errorCode, newRequestId } from '../api.ts'
+import { describeProblems } from '../call/media.ts'
 import { usePreview } from '../call/usePreview.ts'
 import { Card, Loading } from '../components/Card.tsx'
-import { ChevronIcon } from '../components/Icons.tsx'
-import { MediaPreview } from '../components/MediaPreview.tsx'
+import { DeviceRow, DeviceSetupSheet } from '../components/MediaPreview.tsx'
 import { NameField } from '../components/NameField.tsx'
 import { nameProblem, normalizeDisplayName } from '../names.ts'
 import { savedName, sessionToken } from '../session.ts'
@@ -21,6 +21,9 @@ function Home({ onRetry }: { onRetry: () => void }) {
   const session = useLoad(api.session)
   // Every call filled up between loading the page and submitting the form.
   const [roomsFull, setRoomsFull] = useState(false)
+  /** Host and guest are two separate views; switching keeps what was typed in each. */
+  const [view, setView] = useState<'host' | 'join'>('host')
+  const inviteButton = useRef<HTMLButtonElement>(null)
 
   if (session.status === 'loading') return <Loading />
   if (session.status === 'error') {
@@ -37,19 +40,35 @@ function Home({ onRetry }: { onRetry: () => void }) {
   const max = session.data.limits?.maxRooms ?? 3
   const full = roomsFull || !session.data.newCallAvailable
 
+  function backToHost() {
+    setView('host')
+    requestAnimationFrame(() => inviteButton.current?.focus())
+  }
+
   return (
-    <Card title="Video Call">
-      {full ? (
-        <>
-          <p role="status">All {numberWord(max)} calls are in use. Try again shortly.</p>
-          <button type="button" className="button primary" onClick={onRetry}>
-            Check Again
+    <Card title={view === 'host' ? 'Video Call' : 'Join a Call'}>
+      {/* Kept mounted while the guest view shows, so the name and password stay. */}
+      <div hidden={view !== 'host'}>
+        {full ? (
+          <div className="form">
+            <p role="status" className="lead">
+              All {numberWord(max)} calls are in use, so a new call can’t start right now. You can still join a call
+              with an invite link.
+            </p>
+            <button type="button" className="button primary" onClick={onRetry}>
+              Check Again
+            </button>
+          </div>
+        ) : (
+          <StartForm onRoomsFull={() => setRoomsFull(true)} />
+        )}
+        <p className="hint invite-entry">
+          <button ref={inviteButton} type="button" className="link-button" onClick={() => setView('join')}>
+            Have an invite link?
           </button>
-        </>
-      ) : (
-        <StartForm onRoomsFull={() => setRoomsFull(true)} />
-      )}
-      <InviteLinkEntry />
+        </p>
+      </div>
+      {view === 'join' && <InviteLinkEntry onBack={backToHost} />}
     </Card>
   )
 }
@@ -62,33 +81,42 @@ function StartForm({ onRoomsFull }: { onRoomsFull: () => void }) {
   const [name, setName] = useState(savedName.get)
   const [password, setPassword] = useState('')
   const [nameError, setNameError] = useState<string | null>(null)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [showDevices, setShowDevices] = useState(false)
+  const [setupOpen, setSetupOpen] = useState(false)
+  /** A device failed when starting: explained here, and pressing again starts without it. */
+  const [deviceNote, setDeviceNote] = useState(false)
   /** One ID per attempt: a retry of the same attempt never starts a second call. */
   const attempt = useRef<{ id: string; cancelled: boolean } | null>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy) return
     const problem = nameProblem(name)
     setNameError(problem)
-    if (problem) return
+    if (problem) return document.getElementById('display-name')?.focus()
+    if (!password) {
+      setPasswordError('Enter the host password.')
+      return passwordRef.current?.focus()
+    }
     setError(null)
     setBusy(true)
     const current = { id: newRequestId(), cancelled: false }
     attempt.current = current
 
     // Devices first (only what is switched on): nothing is reserved while the browser asks.
-    if (!(await preview.ensure())) {
-      setShowDevices(true)
+    const ready = await preview.ensure()
+    if (current.cancelled) return
+    if (!ready) {
+      setDeviceNote(true)
       setBusy(false)
       return
     }
-    if (current.cancelled) return
     const displayName = normalizeDisplayName(name)!
     try {
-      const auth = await api.login({ password, displayName, requestId: current.id, media: preview.choice })
+      const auth = await api.login({ password, displayName, requestId: current.id, media: preview.joinMedia })
       if (current.cancelled) {
         // Cancelled while the server was answering: give the call back at once.
         void api.release(auth.token)
@@ -104,22 +132,26 @@ function StartForm({ onRoomsFull }: { onRoomsFull: () => void }) {
       setBusy(false)
       if (code === 'rooms_full') return onRoomsFull()
       if (code === 'invalid_name') return setNameError('Use letters, numbers or emoji.')
+      if (code === 'invalid_password') {
+        setPasswordError('Wrong password.')
+        return passwordRef.current?.focus()
+      }
       setError(
-        code === 'invalid_password'
-          ? 'Wrong password.'
-          : code === 'too_many_attempts'
-            ? 'Too many attempts. Please wait a few minutes.'
-            : code === 'network_error'
-              ? 'Can’t reach the server. Check your connection and try again.'
-              : code === 'upgrade_required'
-                ? 'This page is out of date. Reload it to continue.'
-                : 'Something went wrong. Please try again.',
+        code === 'too_many_attempts'
+          ? 'Too many attempts. Please wait a few minutes.'
+          : code === 'network_error'
+            ? 'Can’t reach the server. Check your connection and try again.'
+            : code === 'upgrade_required'
+              ? 'This page is out of date. Reload it to continue.'
+              : 'Something went wrong. Please try again.',
       )
     }
   }
 
   function cancel() {
     if (attempt.current) attempt.current.cancelled = true
+    // A permission request still open: whatever it opens later is stopped, not left running.
+    if (preview.pending) preview.release()
     setBusy(false)
   }
 
@@ -129,6 +161,7 @@ function StartForm({ onRoomsFull }: { onRoomsFull: () => void }) {
       <NameField value={name} onChange={(v) => (setName(v), setNameError(null))} error={nameError} />
       <label htmlFor="password">Host password</label>
       <input
+        ref={passwordRef}
         id="password"
         type="password"
         autoComplete="current-password"
@@ -139,39 +172,36 @@ function StartForm({ onRoomsFull }: { onRoomsFull: () => void }) {
         value={password}
         onChange={(e) => {
           setPassword(e.target.value)
+          setPasswordError(null)
           setError(null)
         }}
+        aria-invalid={passwordError ? true : undefined}
+        aria-describedby={passwordError ? 'password-error' : undefined}
         required
       />
+      {passwordError && (
+        <p id="password-error" className="error" role="alert">
+          {passwordError}
+        </p>
+      )}
+
+      <DeviceRow preview={preview} onOpen={() => setSetupOpen(true)} />
+      {deviceNote && preview.problems.length > 0 && !busy && (
+        <p className="error" role="alert">
+          {describeProblems(preview.problems)} Press Start Call again to start without it.
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
 
-      <button
-        type="button"
-        className="disclosure"
-        aria-expanded={showDevices}
-        aria-controls="device-preview"
-        onClick={() => setShowDevices((v) => !v)}
-      >
-        <span>
-          Camera and mic
-          <span className="disclosure-value">
-            {preview.choice.audio ? 'Mic on' : 'Muted'} · {preview.choice.video ? 'Camera on' : 'Camera off'}
-          </span>
-        </span>
-        <ChevronIcon open={showDevices} />
-      </button>
-      <div id="device-preview" hidden={!showDevices}>
-        {showDevices && <MediaPreview preview={preview} name={name} />}
-      </div>
-
-      <button type="submit" className="button primary" disabled={busy || !password}>
+      <button type="submit" className="button primary" aria-disabled={busy || undefined}>
         {busy ? (
           <>
-            <span className="spinner small light" aria-hidden="true" /> Starting call…
+            <span className="spinner small light" aria-hidden="true" />{' '}
+            {preview.pending ? 'Waiting for permission…' : 'Starting call…'}
           </>
         ) : (
           'Start Call'
@@ -182,55 +212,66 @@ function StartForm({ onRoomsFull }: { onRoomsFull: () => void }) {
           Cancel
         </button>
       )}
+      <DeviceSetupSheet preview={preview} open={setupOpen} onClose={() => setSetupOpen(false)} />
     </form>
   )
 }
 
 /** Guests: paste the invite link (or its token) if it did not open by itself. */
-function InviteLinkEntry() {
+function InviteLinkEntry({ onBack }: { onBack: () => void }) {
   const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   function go(event: FormEvent) {
     event.preventDefault()
     const value = text.trim()
     const match = /\/join\/([^/?#\s]+)/.exec(value)
     const token = match ? decodeURIComponent(match[1]) : value
-    if (!/^[\w-]{8,200}$/.test(token)) return setError(true)
+    if (!/^[\w-]{8,200}$/.test(token)) {
+      setError(true)
+      inputRef.current?.focus()
+      return
+    }
     void navigate(`/join/${encodeURIComponent(token)}`)
   }
 
-  if (!open) {
-    return (
-      <p className="hint invite-entry">
-        <button type="button" className="link-button" onClick={() => setOpen(true)}>
-          Have an invite link?
-        </button>
-      </p>
-    )
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onBack()
+    }
   }
+
   return (
-    <form className="form invite-entry" onSubmit={go}>
+    // noValidate: one consistent inline message instead of the browser's own URL popup.
+    <form className="form invite-entry" onSubmit={go} onKeyDown={onKeyDown} noValidate>
+      <p className="lead">Paste the link your host sent you.</p>
       <label htmlFor="invite-link">Invite link</label>
       <input
+        ref={inputRef}
         id="invite-link"
         type="url"
         inputMode="url"
+        autoComplete="off"
         placeholder="https://…/join/…"
         value={text}
         onChange={(e) => (setText(e.target.value), setError(false))}
         aria-invalid={error || undefined}
+        aria-describedby={error ? 'invite-link-error' : undefined}
         autoFocus
       />
       {error && (
-        <p className="error" role="alert">
-          That doesn’t look like an invite link.
+        <p id="invite-link-error" className="error" role="alert">
+          Paste the full invite link from your host.
         </p>
       )}
-      <button type="submit" className="button" disabled={!text.trim()}>
+      <button type="submit" className="button primary">
         Open Invite
+      </button>
+      <button type="button" className="link-button cancel" onClick={onBack}>
+        Start a call instead
       </button>
     </form>
   )

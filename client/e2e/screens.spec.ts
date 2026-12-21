@@ -143,7 +143,7 @@ test('call layouts for 2, 4 and 6 people at every size', async ({ browser }) => 
   await endCall(host)
 })
 
-test('keyboard: start a call and use the controls without a mouse', async ({ browser }) => {
+test('keyboard: start a call and use the controls without a mouse', async ({ browser, browserName }) => {
   const host = await newPerson(browser, 'Keyboard User', { colorScheme: 'light' })
   people.push(host)
   const { page } = host
@@ -157,14 +157,17 @@ test('keyboard: start a call and use the controls without a mouse', async ({ bro
   await page.waitForURL('**/call')
   await expect(page.getByText('Waiting for others')).toBeVisible()
 
-  // Tab reaches the controls, and they stay visible while focused.
+  // Tab reaches the controls, and they stay visible while focused. (Safari on a Mac moves
+  // between buttons with Option+Tab unless "Press Tab to highlight each item" is on.)
+  const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
   for (let i = 0; i < 12; i++) {
-    await page.keyboard.press('Tab')
-    if (await page.getByRole('button', { name: 'Mute' }).evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press(tab)
+    if (await page.getByRole('switch', { name: 'Microphone' }).evaluate((el) => el === document.activeElement)) break
   }
-  await expect(page.getByRole('button', { name: 'Mute' })).toBeFocused()
+  await expect(page.getByRole('switch', { name: 'Microphone' })).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('button', { name: 'Mute' })).toHaveAttribute('aria-pressed', 'true')
+  // One pattern for both devices: a switch named after the device, checked when on.
+  await expect(page.getByRole('switch', { name: 'Microphone' })).toHaveAttribute('aria-checked', 'false')
   await shot(page, 'keyboard-focus')
 
   // People opens as a dialog, Escape closes it and focus comes back.

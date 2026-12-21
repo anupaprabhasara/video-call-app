@@ -11,16 +11,21 @@ export function VideoSurface({
   mirrored = false,
   fit = 'cover',
   onPicture,
+  onBlocked,
 }: {
   stream: MediaStream | null
   mirrored?: boolean
   fit?: 'cover' | 'contain'
   /** Told whether a frame is on screen yet (black until the first one arrives). */
   onPicture?: (showing: boolean) => void
+  /** The browser refused to play (e.g. power saving): a tap must start it. */
+  onBlocked?: () => void
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const report = useRef(onPicture)
   report.current = onPicture
+  const blocked = useRef(onBlocked)
+  blocked.current = onBlocked
 
   useEffect(() => {
     const video = ref.current
@@ -39,7 +44,12 @@ export function VideoSurface({
     if (!video || video.srcObject === stream) return
     video.srcObject = stream
     report.current?.(false)
-    if (stream) video.play().catch(() => {}) // muted video may always autoplay
+    // Muted video may autoplay almost everywhere; when it may not, ask for a tap.
+    if (stream) {
+      video.play().catch((error: DOMException) => {
+        if (error.name === 'NotAllowedError') blocked.current?.()
+      })
+    }
   }, [stream])
 
   // Phones pause video when the browser goes to the background; resume on return.
@@ -60,13 +70,18 @@ export function VideoSurface({
       autoPlay
       playsInline
       muted
+      data-remote-video={onBlocked ? '' : undefined}
       className={`${mirrored ? 'mirrored' : ''} fit-${fit}`}
       aria-hidden="true"
     />
   )
 }
 
-export type TileStatus = 'live' | 'connecting' | 'reconnecting' | 'paused'
+/**
+ * What we receive from this person (not what they chose to send: that is
+ * micOff/cameraOff). `failed`: automatic retries are used up.
+ */
+export type TileStatus = 'live' | 'connecting' | 'reconnecting' | 'failed' | 'paused'
 
 export interface VideoTileProps {
   id: string
@@ -89,14 +104,18 @@ export interface VideoTileProps {
   size?: 'full' | 'grid' | 'thumb' | 'pip'
   pinned?: boolean
   onTogglePin?: () => void
+  /** "Retry connection", offered when the status is `failed`. */
+  onRetry?: () => void
+  onVideoBlocked?: () => void
   className?: string
   style?: CSSProperties
   onDoubleClick?: (event: MouseEvent) => void
 }
 
-const STATUS_TEXT: Record<Exclude<TileStatus, 'live'>, string> = {
+export const STATUS_TEXT: Record<Exclude<TileStatus, 'live'>, string> = {
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
+  failed: 'Can’t connect',
   paused: 'Video paused',
 }
 
@@ -117,6 +136,8 @@ export function VideoTile({
   size = 'grid',
   pinned = false,
   onTogglePin,
+  onRetry,
+  onVideoBlocked,
   className = '',
   style,
   onDoubleClick,
@@ -146,7 +167,7 @@ export function VideoTile({
     >
       {/* Kept mounted while the camera is off, so turning it back on shows instantly. */}
       <div className="tile-video" hidden={!hasVideo}>
-        <VideoSurface stream={stream} mirrored={mirrored} fit={fit} onPicture={setPicture} />
+        <VideoSurface stream={stream} mirrored={mirrored} fit={fit} onPicture={setPicture} onBlocked={onVideoBlocked} />
       </div>
       {/* Until the first frame arrives the avatar stands in, rather than a black box. */}
       {(!hasVideo || !picture) && (
@@ -157,10 +178,29 @@ export function VideoTile({
           {size !== 'thumb' && size !== 'pip' && cameraOff && status === 'live' && <p>Camera off</p>}
         </div>
       )}
-      {status !== 'live' && (
+      {status !== 'live' && status !== 'failed' && (
         <div className="tile-status" aria-hidden="true">
           {status !== 'paused' && <span className="spinner small" />}
           {STATUS_TEXT[status]}
+        </div>
+      )}
+      {status === 'failed' && (
+        // Centered, under the avatar: clear of the name, the pin and a floating self-view.
+        <div className="tile-failed">
+          <span aria-hidden="true">{STATUS_TEXT.failed}</span>
+          {onRetry && (
+            <button
+              type="button"
+              className="button small"
+              onClick={(event) => {
+                event.stopPropagation()
+                onRetry()
+              }}
+              aria-label={`Retry connection to ${fullName}`}
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
       <div className="tile-label" title={fullName} aria-hidden="true">
@@ -178,8 +218,8 @@ export function VideoTile({
         <span className="tile-name">{label}</span>
         {host && <span className="host-badge">Host</span>}
       </div>
-      {/* Pin is offered once someone is actually showing (the People sheet always has it). */}
-      {onTogglePin && (pinned || status === 'live') && (
+      {/* The same people can be pinned here as in the People sheet. */}
+      {onTogglePin && (
         <button
           type="button"
           className={`tile-pin ${pinned ? 'on' : ''}`}

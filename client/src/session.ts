@@ -6,6 +6,7 @@
 const SESSION_KEY = 'vc_session'
 const NAME_KEY = 'vc_name'
 const MEDIA_KEY = 'vc_media'
+const FACING_KEY = 'vc_facing'
 
 function read(key: string): string | null {
   try {
@@ -33,6 +34,12 @@ export const sessionToken = {
 export const savedName = {
   get: () => read(NAME_KEY) ?? '',
   set: (name: string) => write(NAME_KEY, name),
+}
+
+/** The camera side last used (front or back), so a refresh keeps the lens you chose. */
+export const savedFacing = {
+  get: (): 'user' | 'environment' => (read(FACING_KEY) === 'environment' ? 'environment' : 'user'),
+  set: (facing: 'user' | 'environment') => write(FACING_KEY, facing),
 }
 
 export const savedMediaChoice = {

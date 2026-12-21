@@ -44,14 +44,16 @@ test('a refresh keeps the same seat, name and media choices', async ({ browser }
   const { host, guests } = await callWith(browser, ['Gina', 'Hal'])
   const gina = guests[0]
   await showControls(gina.page)
-  await gina.page.getByRole('button', { name: 'Mute' }).click()
+  await gina.page.getByRole('switch', { name: 'Microphone' }).click()
   await expect(host.page.locator('.tile', { hasText: 'Gina' }).locator('.muted-badge')).toBeVisible()
 
   await gina.page.reload()
   await waitForPeople(gina.page, 3)
   // Still muted after the refresh, and still "Gina" (not a new person).
-  await expect(gina.page.getByRole('button', { name: 'Mute' })).toHaveAttribute('aria-pressed', 'true')
+  await showControls(gina.page) // they may have hidden already on a slower browser
+  await expect(gina.page.getByRole('switch', { name: 'Microphone' })).toHaveAttribute('aria-checked', 'false')
   await expect(host.page.locator('.tile-name', { hasText: 'Gina' })).toHaveCount(1)
+  await showControls(host.page)
   await expect(host.page.getByRole('button', { name: /People: 3/ })).toBeAttached()
   await waitForPeople(host.page, 3)
   await endCall(host)
@@ -153,7 +155,7 @@ test('all three calls in use: a fourth host is told, guests can still join', asy
   const fourth = await newPerson(browser, 'Four', { colorScheme: 'light' })
   people.push(fourth)
   await fourth.page.goto('/')
-  await expect(fourth.page.getByText('All three calls are in use. Try again shortly.')).toBeVisible()
+  await expect(fourth.page.getByText(/^All three calls are in use, so a new call can’t start right now/)).toBeVisible()
   await expect(fourth.page.getByRole('button', { name: 'Have an invite link?' })).toBeVisible()
   if (SHOTS) await fourth.page.screenshot({ path: `${SHOTS}/home-calls-full-light.png` })
   const guest = await newPerson(browser, 'Guest')
@@ -190,10 +192,14 @@ test('joining muted with the camera off, then pinning', async ({ browser }) => {
   people.push(shy)
   await shy.page.goto(url)
   await shy.page.getByLabel('Your name').fill('Shy Person')
-  await shy.page.getByRole('button', { name: 'Mic on' }).click()
-  await shy.page.getByRole('button', { name: 'Camera on' }).click()
-  await expect(shy.page.getByText('Camera is off')).toBeVisible()
+  await shy.page.getByRole('button', { name: /Camera and mic/ }).click()
+  const setup = shy.page.getByRole('dialog', { name: 'Camera and mic' })
+  await setup.getByRole('switch', { name: 'Microphone' }).click()
+  await setup.getByRole('switch', { name: 'Camera' }).click()
+  await expect(setup.getByText('Camera off · Muted')).toBeVisible()
   if (SHOTS) await shy.page.screenshot({ path: `${SHOTS}/join-camera-off.png` })
+  await setup.getByRole('button', { name: 'Done' }).click()
+  await expect(shy.page.getByText('Join muted with camera off')).toBeVisible()
   await shy.page.getByRole('button', { name: 'Join Call' }).click()
   await shy.page.waitForURL('**/call')
   const tile = host.page.locator('.tile', { hasText: 'Shy Person' })
@@ -201,7 +207,7 @@ test('joining muted with the camera off, then pinning', async ({ browser }) => {
   await expect(tile.locator('.muted-badge')).toBeVisible()
   // Shy Person's browser never opened a camera.
   expect(await shy.page.evaluate(() => document.querySelectorAll('.tile video').length)).toBeGreaterThan(0)
-  await expect(shy.page.getByRole('button', { name: 'Camera off' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(shy.page.getByRole('switch', { name: 'Camera' })).toHaveAttribute('aria-checked', 'false')
 
   await waitForPeople(host.page, 4, 2) // Shy Person sends no video
   await showControls(host.page)

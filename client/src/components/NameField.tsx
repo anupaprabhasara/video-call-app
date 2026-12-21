@@ -1,6 +1,14 @@
-import { NAME_MAX_LENGTH } from '../names.ts'
+import { NAME_MAX_LENGTH, nameLength } from '../names.ts'
 
-/** "Your name": shown on your tile, in People, and in join/leave notices. */
+/** Shown from this many characters on, so the limit never comes as a surprise. */
+const COUNT_FROM = NAME_MAX_LENGTH - 4
+
+/**
+ * "Your name": shown on your tile, in People, and in join/leave notices.
+ * Counts visible characters the way the server does (an emoji or a Sinhala
+ * or Tamil letter with its marks is one), says so before submitting when a
+ * name is too long, and never cuts a name short by itself.
+ */
 export function NameField({
   value,
   onChange,
@@ -12,6 +20,10 @@ export function NameField({
   error: string | null
   autoFocus?: boolean
 }) {
+  const count = nameLength(value)
+  const tooLong = count > NAME_MAX_LENGTH
+  const shownError = error ?? (tooLong ? `Use at most ${NAME_MAX_LENGTH} characters.` : null)
+  const describedBy = [shownError && 'display-name-error', count >= COUNT_FROM && 'display-name-count'].filter(Boolean).join(' ')
   return (
     <>
       <label htmlFor="display-name">Your name</label>
@@ -26,14 +38,19 @@ export function NameField({
         maxLength={NAME_MAX_LENGTH * 8}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? 'display-name-error' : undefined}
+        aria-invalid={shownError ? true : undefined}
+        aria-describedby={describedBy || undefined}
         autoFocus={autoFocus}
         required
       />
-      {error && (
+      {count >= COUNT_FROM && (
+        <p id="display-name-count" className={`field-count ${tooLong ? 'over' : ''}`}>
+          {count} of {NAME_MAX_LENGTH} characters
+        </p>
+      )}
+      {shownError && (
         <p id="display-name-error" className="error" role="alert">
-          {error}
+          {shownError}
         </p>
       )}
     </>

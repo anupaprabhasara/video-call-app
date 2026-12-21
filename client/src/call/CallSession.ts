@@ -13,9 +13,14 @@
 //      person; media then flows directly between the two browsers.
 //   5. A new arrival or one failing peer never restarts the other pairs.
 //
-// Audio and video tracks are attached through transceivers, so turning the
-// camera on or off, switching cameras, or joining without a camera never
-// renegotiates: replaceTrack swaps what every sender sends.
+// Audio and video tracks are attached through transceivers that always send
+// and receive, so a person with no camera or microphone still receives
+// everyone, and turning the camera on or off, switching cameras, or joining
+// without a camera never renegotiates: replaceTrack swaps what every sender sends.
+//
+// Each pair is watched on its own: a link that does not connect in time is
+// retried (ICE restart) a bounded number of times, then shown as "Can't
+// connect" with a per-person retry. Other pairs are never touched.
 //
 // React reads the state through subscribe/getState (useSyncExternalStore).
 import {
@@ -33,7 +38,7 @@ import {
   type SignalData,
 } from '../protocol.ts'
 import { api, signalingUrl } from '../api.ts'
-import { sessionToken } from '../session.ts'
+import { savedFacing, sessionToken } from '../session.ts'
 import {
   type Facing,
   type LocalTracks,
@@ -59,8 +64,12 @@ export type EndReason =
   | 'removed'
   | 'unsupported'
 
-/** Media link to one other person. */
-export type LinkState = 'connecting' | 'connected' | 'reconnecting'
+/**
+ * Media link to one other person, from our side: `connecting` until the first
+ * connection, `reconnecting` after it dropped, `failed` once automatic retries
+ * are used up (the person is offered "Retry connection").
+ */
+export type LinkState = 'connecting' | 'connected' | 'reconnecting' | 'failed'
 
 export interface Person {
   id: string
@@ -100,9 +109,12 @@ export interface CallState {
   /** What we send. */
   local: MediaState
   facing: Facing
+  /** More than one camera (known after camera access): offer Switch camera. */
   canFlip: boolean
-  /** A device could not be opened; the call goes on without it. */
-  mediaProblem: MediaProblem | null
+  /** A camera switch is in progress. */
+  switchingCamera: boolean
+  /** Devices that could not be opened (at most one per device); the call goes on without them. */
+  mediaProblems: MediaProblem[]
   /** Our uplink is struggling: video is reduced (1) or paused for some people (2). */
   degraded: 0 | 1 | 2
   /** IDs of people speaking right now (smoothed). */
@@ -123,7 +135,8 @@ const initialCallState: CallState = {
   local: { audio: true, video: true },
   facing: 'user',
   canFlip: false,
-  mediaProblem: null,
+  switchingCamera: false,
+  mediaProblems: [],
   degraded: 0,
   speaking: new Set(),
   announcement: null,
@@ -135,6 +148,10 @@ const LEVEL_INTERVAL_MS = 250
 const STATS_INTERVAL_MS = 2_000
 /** An unhealthy link is restarted after this long (ICE restart from the offering side). */
 const RESTART_AFTER_MS = 4_000
+/** A new link that has not connected after this long is retried. */
+const CONNECT_TIMEOUT_MS = 10_000
+/** Automatic retries per link before it is shown as "Can't connect". */
+const MAX_AUTO_RESTARTS = 2
 
 /** Video quality per call size, before adapting to the network. */
 function baseQuality(people: number) {
@@ -176,6 +193,10 @@ interface Peer {
   videoStream: MediaStream | null
   audioStream: MediaStream | null
   link: LinkState
+  /** Connected at least once: a drop is "reconnecting", not "connecting". */
+  everConnected: boolean
+  /** When the current attempt to connect started (opened, or last retried). */
+  attemptAt: number
   unhealthySince: number | null
   restarts: number
   tier: number
@@ -212,7 +233,10 @@ export class CallSession {
   #roomEnd: RoomEndReason | null = null
   /** Bumped by start() and destroy(), so a slow camera prompt from an old start is discarded. */
   #generation = 0
-  #busyDevice = false
+  /** One open request per device at a time. */
+  readonly #busy = { audio: false, video: false }
+  /** Bumped by every camera action: a slower, older one finds it changed and backs out. */
+  #cameraOp = 0
   #announcementId = 0
   #levels = new Map<string, { level: number; on: boolean; quietSince: number }>()
   #localMeter: { context: AudioContext; analyser: AnalyserNode; track: MediaStreamTrack } | null = null
@@ -249,11 +273,11 @@ export class CallSession {
     this.#set({ ...initialCallState, local: media })
 
     let tracks = pendingMedia.take()
-    let problem: MediaProblem | null = null
+    let problems: MediaProblem[] = []
     if (!tracks) {
       const opened = await openDevices(media)
       tracks = opened.tracks
-      problem = opened.problems[0] ?? null
+      problems = opened.problems
     }
     if (generation !== this.#generation || this.#destroyed) {
       // Unmounted meanwhile (React StrictMode, navigation): hand them back briefly.
@@ -266,19 +290,20 @@ export class CallSession {
     this.#tracks = {
       audio: media.audio ? tracks.audio : null,
       video: media.video ? tracks.video : null,
-      facing: tracks.facing,
+      facing: tracks.video ? facingOf(tracks.video, tracks.facing) : tracks.facing,
     }
     if (this.#tracks.audio) this.#tracks.audio.enabled = true
     this.#set({
       local: { audio: this.#tracks.audio !== null, video: this.#tracks.video !== null },
       facing: this.#tracks.facing,
       localStream: this.#previewStream(),
-      mediaProblem: problem,
+      mediaProblems: problems,
       phase: 'connecting',
     })
     this.#watchTrackEnd()
     this.#connect()
     void this.#detectCameras()
+    navigator.mediaDevices?.addEventListener?.('devicechange', this.#onDeviceChange)
     this.#levelTimer = setInterval(() => this.#sampleLevels(), LEVEL_INTERVAL_MS)
     this.#statsTimer = setInterval(() => void this.#sampleStats(), STATS_INTERVAL_MS)
   }
@@ -291,76 +316,121 @@ export class CallSession {
       this.#setLocal({ audio: track.enabled })
       return
     }
-    await this.#useDevice(async () => {
+    await this.#useDevice('audio', async () => {
       const mic = await openMicrophone()
+      if (this.#state.ended || this.#destroyed) return mic.stop()
       this.#tracks.audio = mic
-      for (const peer of this.#peers.values()) await peer.audio?.sender.replaceTrack(mic)
+      for (const peer of this.#peers.values()) await peer.audio?.sender.replaceTrack(mic).catch(() => {})
       this.#watchTrackEnd()
       this.#setLocal({ audio: true })
     })
   }
 
   async toggleVideo(): Promise<void> {
-    const track = this.#tracks.video
-    if (track) {
+    if (this.#state.local.video) {
       // Camera off releases the camera (its light goes out) and sends nothing.
-      track.stop()
+      // It wins over a switch in progress: that switch backs out when it returns.
+      this.#cameraOp++
+      const track = this.#tracks.video
       this.#tracks.video = null
-      for (const peer of this.#peers.values()) await peer.video?.sender.replaceTrack(null)
+      track?.stop()
+      for (const peer of this.#peers.values()) await peer.video?.sender.replaceTrack(null).catch(() => {})
       this.#setLocal({ video: false })
-      this.#set({ localStream: this.#previewStream() })
+      this.#set({ localStream: this.#previewStream(), switchingCamera: false })
       return
     }
-    await this.#useDevice(async () => {
+    const op = ++this.#cameraOp
+    await this.#useDevice('video', async () => {
       const camera = await openCamera({ facingMode: this.#tracks.facing })
-      await this.#useCamera(camera)
-      this.#setLocal({ video: true })
+      if (op !== this.#cameraOp) return camera.stop()
+      await this.#useCamera(camera, this.#tracks.facing)
+      if (this.#tracks.video === camera) this.#setLocal({ video: true })
     })
   }
 
-  /** Front/back camera on phones; the next camera on computers. Every sender switches. */
+  /**
+   * Front ↔ back camera on phones, the next camera on computers. Every
+   * sender switches to the new track; the microphone is untouched. Only one
+   * switch runs at a time, and turning the camera off or leaving meanwhile wins.
+   */
   async flipCamera(): Promise<void> {
     const current = this.#tracks.video
-    if (!current) return
-    await this.#useDevice(async () => {
+    if (!current || this.#state.switchingCamera || this.#busy.video || this.#state.ended) return
+    const op = ++this.#cameraOp
+    this.#busy.video = true
+    this.#set({ switchingCamera: true })
+    try {
       const { deviceId } = current.getSettings()
       const cameras = await cameraIds()
-      const nextId = cameras[(cameras.indexOf(deviceId ?? '') + 1) % cameras.length]
-      const facing: Facing = this.#tracks.facing === 'user' ? 'environment' : 'user'
-      // Phones run one camera at a time: release the current one first.
+      const nextId = cameras.length > 1 ? cameras[(cameras.indexOf(deviceId ?? '') + 1) % cameras.length] : undefined
+      const previous = this.#tracks.facing
+      const facing: Facing = previous === 'user' ? 'environment' : 'user'
+      // Phones run one camera at a time: release the current one first. A peer
+      // arriving meanwhile gets an empty sender, filled by useCamera below.
       current.stop()
+      this.#tracks.video = null
       let track: MediaStreamTrack | null = null
-      for (const constraints of [
-        { facingMode: { exact: facing } },
-        nextId ? { deviceId: { exact: nextId } } : null,
-        deviceId ? { deviceId: { exact: deviceId } } : null,
-      ]) {
-        if (!constraints || track) continue
+      let opened: Facing = facing
+      for (const [constraints, guess] of [
+        [{ facingMode: { exact: facing } }, facing],
+        [nextId && nextId !== deviceId ? { deviceId: { exact: nextId } } : null, facing],
+        // Nothing else opens: go back to the camera we had.
+        [deviceId ? { deviceId: { exact: deviceId } } : { facingMode: previous }, previous],
+      ] as const) {
+        if (!constraints || track || op !== this.#cameraOp) continue
         track = await openCamera(constraints).catch(() => null)
+        opened = guess
+      }
+      if (op !== this.#cameraOp || this.#state.ended || this.#destroyed) {
+        track?.stop() // camera turned off, or the call ended, while switching
+        return
       }
       if (!track) {
-        // No camera could be reopened: carry on without video.
+        // No camera could be reopened: an honest camera-off state with Retry.
         this.#tracks.video = null
-        for (const peer of this.#peers.values()) await peer.video?.sender.replaceTrack(null)
+        for (const peer of this.#peers.values()) await peer.video?.sender.replaceTrack(null).catch(() => {})
         this.#setLocal({ video: false })
-        this.#set({ localStream: this.#previewStream(), canFlip: false })
-        throw new MediaError({ device: 'camera', kind: 'failed' })
+        this.#set({ localStream: this.#previewStream() })
+        this.#addProblem({ device: 'camera', kind: 'failed' })
+        return
       }
-      await this.#useCamera(track)
-    })
+      await this.#useCamera(track, opened)
+      // The other camera would not open: still on the one we had, and saying so.
+      if (opened === previous) this.#announce('Couldn’t switch camera')
+    } finally {
+      this.#busy.video = false
+      if (op === this.#cameraOp && !this.#state.ended) this.#set({ switchingCamera: false })
+    }
   }
 
-  /** Retry a device that failed (permission granted meanwhile, app closed, ...). */
-  async retryMedia(): Promise<void> {
-    const problem = this.#state.mediaProblem
-    if (!problem) return
-    this.#set({ mediaProblem: null })
-    if (problem.device === 'microphone' && !this.#tracks.audio) await this.toggleAudio()
-    if (problem.device === 'camera' && !this.#tracks.video) await this.toggleVideo()
+  /** Retry a device that failed (permission granted meanwhile, app closed, ...). Both when no device is named. */
+  async retryMedia(device?: MediaProblem['device']): Promise<void> {
+    const retry = this.#state.mediaProblems.filter((p) => !device || p.device === device)
+    for (const problem of retry) {
+      this.#dropProblem(problem.device)
+      if (problem.device === 'microphone' && !this.#tracks.audio) await this.toggleAudio()
+      if (problem.device === 'camera' && !this.#tracks.video && !this.#state.local.video) await this.toggleVideo()
+    }
   }
 
-  dismissMediaProblem() {
-    this.#set({ mediaProblem: null })
+  dismissMediaProblem(device?: MediaProblem['device']) {
+    this.#set({ mediaProblems: device ? this.#state.mediaProblems.filter((p) => p.device !== device) : [] })
+  }
+
+  /**
+   * "Retry connection" for one person whose link failed: a fresh round of
+   * attempts (ICE restart) for that pair only. Everyone else is untouched.
+   */
+  retryConnection(id: string) {
+    const peer = this.#peers.get(id)
+    if (!peer) {
+      const p = this.#roster.get(id)
+      if (p && p.state === 'connected') this.#enqueue(() => this.#openPeer(p))
+      return
+    }
+    this.#freshAttempt(peer)
+    this.#publish()
+    this.#enqueue(() => this.#restart(peer))
   }
 
   /**
@@ -385,36 +455,51 @@ export class CallSession {
   // Local media
   // -------------------------------------------------------------------------
 
-  async #useDevice(action: () => Promise<void>) {
-    if (this.#busyDevice || this.#state.ended) return
-    this.#busyDevice = true
+  async #useDevice(kind: 'audio' | 'video', action: () => Promise<void>) {
+    if (this.#busy[kind] || this.#state.ended) return
+    this.#busy[kind] = true
     const generation = this.#generation
     try {
       await action()
-      if (this.#state.mediaProblem) this.#set({ mediaProblem: null })
+      this.#dropProblem(kind === 'audio' ? 'microphone' : 'camera')
     } catch (error) {
-      if (generation === this.#generation && error instanceof MediaError) {
-        this.#set({ mediaProblem: error.problem })
-      }
+      if (generation === this.#generation && error instanceof MediaError) this.#addProblem(error.problem)
     } finally {
-      this.#busyDevice = false
+      this.#busy[kind] = false
     }
   }
 
-  async #useCamera(track: MediaStreamTrack) {
+  #addProblem(problem: MediaProblem) {
+    const others = this.#state.mediaProblems.filter((p) => p.device !== problem.device)
+    this.#set({ mediaProblems: [...others, problem] })
+  }
+
+  #dropProblem(device: MediaProblem['device']) {
+    if (this.#state.mediaProblems.some((p) => p.device === device)) {
+      this.#set({ mediaProblems: this.#state.mediaProblems.filter((p) => p.device !== device) })
+    }
+  }
+
+  /** `requested`: the side we asked for, used when the browser does not report one. */
+  async #useCamera(track: MediaStreamTrack, requested: Facing) {
     if (this.#state.ended || this.#destroyed) {
       track.stop()
       return
     }
     this.#tracks.video = track
+    // Every peer, including one that arrived during a switch. One failing
+    // sender does not stop the others.
     for (const peer of this.#peers.values()) {
-      await peer.video?.sender.replaceTrack(track)
+      await peer.video?.sender.replaceTrack(track).catch(() => {})
       void this.#applyVideoQuality(peer)
     }
-    const facing: Facing = track.getSettings().facingMode === 'environment' ? 'environment' : 'user'
+    const facing = facingOf(track, requested)
     this.#tracks.facing = facing
+    savedFacing.set(facing)
     this.#watchTrackEnd()
     this.#set({ localStream: this.#previewStream(), facing })
+    // Camera labels and IDs are only listed after access: now we know whether there is a second one.
+    void this.#detectCameras()
   }
 
   #previewStream(): MediaStream | null {
@@ -433,10 +518,8 @@ export class CallSession {
         this.#tracks[kind] = null
         for (const peer of this.#peers.values()) void peer[kind]?.sender.replaceTrack(null)
         this.#setLocal({ [kind]: false })
-        this.#set({
-          localStream: this.#previewStream(),
-          mediaProblem: { device: kind === 'audio' ? 'microphone' : 'camera', kind: 'busy' },
-        })
+        this.#set({ localStream: this.#previewStream() })
+        this.#addProblem({ device: kind === 'audio' ? 'microphone' : 'camera', kind: 'busy' })
       }
     }
   }
@@ -450,8 +533,14 @@ export class CallSession {
 
   async #detectCameras() {
     const cameras = await cameraIds()
-    this.#set({ canFlip: cameras.length > 1 })
+    if (this.#state.ended) return
+    // Before camera access browsers may list one unnamed camera: unknown, not "only one".
+    // Keep a positive answer until a camera list says otherwise.
+    const known = cameras.some((id) => id !== '')
+    if (known || cameras.length > 1) this.#set({ canFlip: cameras.length > 1 })
   }
+
+  readonly #onDeviceChange = () => void this.#detectCameras()
 
   // -------------------------------------------------------------------------
   // Signaling socket
@@ -562,6 +651,7 @@ export class CallSession {
           await this.#openPeer(p)
         } else if (peer.link !== 'connected') {
           // Our messages to them were dropped while they were away: try again.
+          this.#freshAttempt(peer)
           await this.#restart(peer)
         }
         return this.#publish()
@@ -654,6 +744,8 @@ export class CallSession {
       videoStream: null,
       audioStream: null,
       link: 'connecting',
+      everConnected: false,
+      attemptAt: Date.now(),
       unhealthySince: null,
       restarts: 0,
       tier: 0,
@@ -687,9 +779,16 @@ export class CallSession {
     pc.onconnectionstatechange = () => {
       if (this.#peers.get(peer.id) !== peer) return
       const state = pc.connectionState
-      const link: LinkState =
-        state === 'connected' ? 'connected' : state === 'disconnected' || state === 'failed' ? 'reconnecting' : 'connecting'
+      let link: LinkState =
+        state === 'connected'
+          ? 'connected'
+          : (state === 'disconnected' || state === 'failed') && peer.everConnected
+            ? 'reconnecting'
+            : 'connecting'
+      // Given up on: stays "Can't connect" until it connects or someone retries.
+      if (peer.link === 'failed' && link !== 'connected') link = 'failed'
       if (link === 'connected') {
+        peer.everConnected = true
         peer.connectedAt = Date.now()
         peer.badSamples = 0
         peer.goodSamples = 0
@@ -698,7 +797,7 @@ export class CallSession {
         void this.#applyVideoQuality(peer)
       } else if (link === 'reconnecting') {
         peer.unhealthySince ??= Date.now()
-        if (state === 'failed') this.#enqueue(() => this.#restart(peer))
+        if (state === 'failed' && peer.restarts < MAX_AUTO_RESTARTS) this.#enqueue(() => this.#restart(peer))
       }
       if (peer.link !== link) {
         peer.link = link
@@ -771,6 +870,11 @@ export class CallSession {
         }
         return
       case 'restart':
+        // They asked (their retry, or their link is unhealthy): a fresh round on our side too.
+        if (peer.link === 'failed') {
+          this.#freshAttempt(peer)
+          this.#publish()
+        }
         if (peer.offerer) await this.#offer(peer, true)
         return
     }
@@ -792,6 +896,14 @@ export class CallSession {
       }
     }
     await this.#prioritizeAudio(peer)
+  }
+
+  /** Starts a new round of attempts for one link (after a manual retry or the other side's return). */
+  #freshAttempt(peer: Peer) {
+    peer.restarts = 0
+    peer.attemptAt = Date.now()
+    peer.unhealthySince = peer.everConnected ? Date.now() : null
+    if (peer.link !== 'connected') peer.link = peer.everConnected ? 'reconnecting' : 'connecting'
   }
 
   /** ICE restart: the offering side renegotiates; the answering side asks it to. */
@@ -869,6 +981,30 @@ export class CallSession {
     return count
   }
 
+  /**
+   * A link that is not connected: retry it after a while (ICE restart), a
+   * bounded number of times, then give up and show "Can't connect". Only while
+   * the other person is here: when they come back from reconnecting, their
+   * return restarts the link anyway. Returns whether the link state changed.
+   */
+  #watchLink(peer: Peer): boolean {
+    if (peer.link === 'failed' || peer.link === 'connected') return false
+    const remote = this.#roster.get(peer.id)
+    if (remote?.state !== 'connected' || this.#state.phase !== 'live') return false
+    const now = Date.now()
+    const since = peer.unhealthySince ?? peer.attemptAt
+    const wait = peer.everConnected ? RESTART_AFTER_MS * 2 ** Math.min(peer.restarts, 4) : CONNECT_TIMEOUT_MS
+    if (now - since < wait) return false
+    if (peer.restarts >= MAX_AUTO_RESTARTS) {
+      peer.link = 'failed'
+      return true
+    }
+    peer.attemptAt = now
+    if (peer.everConnected) peer.unhealthySince = now
+    this.#enqueue(() => this.#restart(peer))
+    return false
+  }
+
   #updateDegraded() {
     let worst = 0
     for (const peer of this.#peers.values()) worst = Math.max(worst, peer.tier)
@@ -881,11 +1017,7 @@ export class CallSession {
     let changed = false
     for (const peer of [...this.#peers.values()]) {
       if (peer.pc.connectionState !== 'connected') {
-        // Still unhealthy after a while: ask for (or send) an ICE restart, with backoff.
-        if (peer.unhealthySince && Date.now() - peer.unhealthySince > RESTART_AFTER_MS * 2 ** Math.min(peer.restarts, 4)) {
-          peer.unhealthySince = Date.now()
-          this.#enqueue(() => this.#restart(peer))
-        }
+        if (this.#watchLink(peer)) changed = true
         continue
       }
       let report: RTCStatsReport
@@ -1093,6 +1225,8 @@ export class CallSession {
     this.#ws?.close(1000, 'bye')
     this.#ws = null
     this.#welcomed = false
+    this.#cameraOp++ // a camera switch or open still running backs out
+    navigator.mediaDevices?.removeEventListener?.('devicechange', this.#onDeviceChange)
     this.#tracks.audio?.stop()
     this.#tracks.video?.stop()
     this.#tracks = { audio: null, video: null, facing: this.#tracks.facing }
@@ -1100,6 +1234,13 @@ export class CallSession {
     this.#localMeter = null
     this.#levels.clear()
   }
+}
+
+/** The side a camera faces, as the browser reports it, or what we asked for when it does not say. */
+function facingOf(track: MediaStreamTrack, requested: Facing): Facing {
+  const reported = track.getSettings().facingMode
+  if (reported === 'user' || reported === 'environment') return reported
+  return requested
 }
 
 async function cameraIds(): Promise<string[]> {
