@@ -5,6 +5,7 @@ export interface Theme {
   dark: boolean
   blue: string
   red: string
+  green: string
   label: string
   label2: string
   label3: string
@@ -22,6 +23,7 @@ export const darkTheme: Theme = {
   dark: true,
   blue: '#0a84ff',
   red: '#ff453a',
+  green: '#30d158',
   label: '#ffffff',
   label2: 'rgba(235,235,245,0.62)',
   label3: 'rgba(235,235,245,0.32)',
@@ -37,6 +39,7 @@ export const lightTheme: Theme = {
   dark: false,
   blue: '#007aff',
   red: '#ff3b30',
+  green: '#34c759',
   label: '#000000',
   label2: 'rgba(60,60,67,0.62)',
   label3: 'rgba(60,60,67,0.32)',

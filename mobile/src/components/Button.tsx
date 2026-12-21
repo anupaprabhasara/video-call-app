@@ -9,6 +9,7 @@ export function Button({
   title,
   onPress,
   primary,
+  destructive,
   disabled,
   busy,
   icon,
@@ -17,12 +18,14 @@ export function Button({
   title: string
   onPress: () => void
   primary?: boolean
+  /** Solid red: ends or replaces something. */
+  destructive?: boolean
   disabled?: boolean
   busy?: boolean
   icon?: ReactNode
 }) {
   const inactive = disabled || busy
-  const color = primary ? '#fff' : theme.blue
+  const color = primary || destructive ? '#fff' : theme.blue
   return (
     <Pressable
       accessibilityRole="button"
@@ -34,7 +37,7 @@ export function Button({
       }}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: primary ? theme.blue : theme.fill },
+        { backgroundColor: destructive ? theme.red : primary ? theme.blue : theme.fill },
         pressed && styles.pressed,
         inactive && styles.disabled,
       ]}

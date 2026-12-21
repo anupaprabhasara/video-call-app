@@ -1,15 +1,20 @@
-// Start screen: host login when the call is free, "capacity full" otherwise,
-// and a field to open an invite link for guests.
+// Start screen: a host starts a new private call (name, password, camera and
+// mic); when every call is in use it says so. Guests can open an invite link.
 import * as Clipboard from 'expo-clipboard'
 import { Redirect, router } from 'expo-router'
-import { type ComponentProps, type ComponentRef, useRef, useState } from 'react'
-import { StyleSheet, Text, TextInput, View } from 'react-native'
-import { api, errorCode } from '../api'
+import { type ComponentProps, type ComponentRef, lazy, Suspense, useRef, useState } from 'react'
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native'
+import { api } from '../api'
+import { webrtcAvailable } from '../call/webrtcAvailable'
 import { Button } from '../components/Button'
 import { Body, Card, Loading } from '../components/Page'
 import { parseInvite } from '../config'
 import { type Theme, useTheme } from '../theme'
 import { useLoad } from '../useLoad'
+
+// Loaded on demand: the form's camera preview needs react-native-webrtc, which
+// is missing in Expo Go (importing it there throws).
+const StartForm = lazy(() => import('../screens/StartForm'))
 
 export default function Home() {
   // Retrying re-mounts the content (new key), which fetches the session again.
@@ -17,94 +22,44 @@ export default function Home() {
   return <HomeContent key={attempt} onRetry={() => setAttempt((n) => n + 1)} />
 }
 
+const numberWord = (n: number) => ['zero', 'one', 'two', 'three', 'four', 'five'][n] ?? String(n)
+
 function HomeContent({ onRetry }: { onRetry: () => void }) {
   const theme = useTheme()
   const session = useLoad(api.session)
-  // Someone else logged in between loading the screen and submitting the form.
-  const [lostRace, setLostRace] = useState(false)
+  // Every call filled up between loading the screen and submitting the form.
+  const [roomsFull, setRoomsFull] = useState(false)
 
   if (session.status === 'loading') return <Loading />
   if (session.status === 'error') {
     return (
       <Card title="Can’t reach the server">
         <Body>Check your connection and try again.</Body>
-        <Button theme={theme} primary title="Try again" onPress={onRetry} />
+        <Button theme={theme} primary title="Try Again" onPress={onRetry} />
       </Card>
     )
   }
   if (session.data.role) return <Redirect href="/call" />
-  if (!session.data.hostSlotFree || lostRace) {
-    return (
-      <Card title="Capacity full">
-        <Body>Someone is already using this call, and only one call can run at a time.</Body>
-        <JoinWithLink theme={theme} />
-        <Button theme={theme} title="Check again" onPress={onRetry} />
-      </Card>
-    )
-  }
+  const max = session.data.limits?.maxRooms ?? 3
+  // An old server (before group calls) has no limits: treat it like a full one.
+  const full = roomsFull || !session.data.newCallAvailable
+
   return (
     <Card title="Video Call">
-      <LoginForm theme={theme} onCapacityFull={() => setLostRace(true)} />
+      {full ? (
+        <View style={styles.section}>
+          <Body>All {numberWord(max)} calls are in use. Try again shortly.</Body>
+          <Button theme={theme} primary title="Check Again" onPress={onRetry} />
+        </View>
+      ) : webrtcAvailable ? (
+        <Suspense fallback={<ActivityIndicator color={theme.label2} />}>
+          <StartForm theme={theme} onRoomsFull={() => setRoomsFull(true)} />
+        </Suspense>
+      ) : (
+        <Body hint>Calls need the installed app. Expo Go can’t make video calls.</Body>
+      )}
       <JoinWithLink theme={theme} />
     </Card>
-  )
-}
-
-function LoginForm({ theme, onCapacityFull }: { theme: Theme; onCapacityFull: () => void }) {
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  async function submit() {
-    if (!password || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await api.login(password)
-      router.replace('/call')
-    } catch (e) {
-      const code = errorCode(e)
-      setBusy(false)
-      if (code === 'capacity_full') return onCapacityFull()
-      setError(
-        code === 'invalid_password'
-          ? 'Wrong password.'
-          : code === 'too_many_attempts'
-            ? 'Too many attempts. Please wait a few minutes.'
-            : code === 'network_error'
-              ? 'Can’t reach the server. Check your connection.'
-              : 'Something went wrong. Please try again.',
-      )
-    }
-  }
-
-  return (
-    <View style={styles.section}>
-      <Body>Log in to start a call, then invite one person with a link.</Body>
-      <Field
-        theme={theme}
-        label="Password"
-        value={password}
-        onChangeText={(text) => {
-          setPassword(text)
-          setError(null)
-        }}
-        secureTextEntry
-        autoComplete="current-password"
-        textContentType="password"
-        returnKeyType="go"
-        onSubmitEditing={submit}
-      />
-      {error && <Body error>{error}</Body>}
-      <Button
-        theme={theme}
-        primary
-        title={busy ? 'Logging in…' : 'Log in'}
-        busy={busy}
-        disabled={!password}
-        onPress={submit}
-      />
-    </View>
   )
 }
 
@@ -131,7 +86,7 @@ function JoinWithLink({ theme }: { theme: Theme }) {
 
   return (
     <View style={[styles.section, styles.divider, { borderTopColor: theme.fill2 }]}>
-      <Text style={[styles.sectionTitle, { color: theme.label2 }]}>Got an invite link?</Text>
+      <Text style={[styles.sectionTitle, { color: theme.label2 }]}>Have an invite link?</Text>
       <Field
         theme={theme}
         ref={inputRef}
@@ -148,9 +103,9 @@ function JoinWithLink({ theme }: { theme: Theme }) {
       />
       {error && <Body error>That doesn’t look like an invite link.</Body>}
       {text ? (
-        <Button theme={theme} title="Open invite" onPress={() => open()} />
+        <Button theme={theme} title="Open Invite" onPress={() => open()} />
       ) : (
-        <Button theme={theme} title="Paste invite link" onPress={paste} />
+        <Button theme={theme} title="Paste Invite Link" onPress={paste} />
       )}
     </View>
   )

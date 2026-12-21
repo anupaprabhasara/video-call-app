@@ -105,3 +105,56 @@ export function CameraGlyph({ size = 34, color = '#fff' }: { size?: number; colo
     </Svg>
   )
 }
+
+/** Two heads: the people in this call. */
+export function PeopleIcon(props: IconProps) {
+  return (
+    <Icon size={18} {...props}>
+      <Circle cx="9" cy="8" r="3.5" />
+      <Path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <Path d="M16 4.6a3.5 3.5 0 0 1 0 6.8" />
+      <Path d="M18.5 14.3A6.5 6.5 0 0 1 21.5 20" />
+    </Icon>
+  )
+}
+
+/** A head with a plus: invite people. */
+export function InviteIcon(props: IconProps) {
+  return (
+    <Icon size={18} {...props}>
+      <Circle cx="10" cy="8" r="3.5" />
+      <Path d="M3.5 20a6.5 6.5 0 0 1 11.6-4" />
+      <Path d="M19 14v6M16 17h6" />
+    </Icon>
+  )
+}
+
+/** A push pin: keep this person on the main stage. */
+export function PinIcon({ off, ...props }: IconProps & { off?: boolean }) {
+  return (
+    <Icon size={16} {...props}>
+      <Path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z" />
+      <Path d="M12 14v6" />
+      {off && <Path d="M4 4l16 16" />}
+    </Icon>
+  )
+}
+
+/** Three bars: this person is speaking (a cue that does not rely on color). */
+export function SpeakingIcon({ color, size = 14 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 14 14" fill={color}>
+      <Rect x="1" y="4" width="3" height="6" rx="1.5" />
+      <Rect x="5.5" y="1.5" width="3" height="11" rx="1.5" />
+      <Rect x="10" y="4" width="3" height="6" rx="1.5" />
+    </Svg>
+  )
+}
+
+export function ChevronIcon({ open, ...props }: IconProps & { open?: boolean }) {
+  return (
+    <Icon size={16} {...props}>
+      <Path d={open ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
+    </Icon>
+  )
+}

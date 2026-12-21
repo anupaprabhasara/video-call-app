@@ -3,7 +3,7 @@ import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
 import { useEffect, useState } from 'react'
-import { sessionToken } from '../session'
+import { loadSaved } from '../session'
 import { useTheme } from '../theme'
 
 void SplashScreen.preventAutoHideAsync().catch(() => {})
@@ -14,7 +14,7 @@ export default function RootLayout() {
 
   // Read the saved session before any screen asks the server about it.
   useEffect(() => {
-    void sessionToken.load().finally(() => {
+    void loadSaved().finally(() => {
       setReady(true)
       void SplashScreen.hideAsync().catch(() => {})
     })
