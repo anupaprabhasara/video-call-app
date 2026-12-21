@@ -87,7 +87,7 @@ export default function JoinForm({
       />
       <MediaPreview theme={theme} preview={preview} />
       {error && <Body error>{error}</Body>}
-      <Button theme={theme} primary title={busy ? 'Joining…' : 'Join Call'} busy={busy} onPress={() => void submit()} />
+      <Button theme={theme} primary title={busy ? (preview.busy ? 'Waiting for permission…' : 'Joining…') : 'Join Call'} busy={busy} onPress={() => void submit()} />
       {busy && (
         <Button
           theme={theme}

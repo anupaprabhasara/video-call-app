@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   Alert,
   Animated,
   BackHandler,
@@ -22,7 +23,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Banner } from '../components/Banner'
 import { Button } from '../components/Button'
-import { CornerDraggable } from '../components/CornerDraggable'
+import { type Corner, CornerDraggable, savedCorner } from '../components/CornerDraggable'
 import { Glass } from '../components/Glass'
 import {
   CameraIcon,
@@ -34,13 +35,13 @@ import {
 } from '../components/Icons'
 import { InvitePanel } from '../components/InvitePanel'
 import { Sheet } from '../components/Sheet'
-import { type TileSize, type TileStatus, VideoTile } from '../components/VideoTile'
+import { STATUS_TEXT, type TileSize, type TileStatus, VideoTile } from '../components/VideoTile'
 import { avatarColor, initials } from '../names'
 import type { MediaState } from '../protocol'
 import { darkTheme as theme, type } from '../theme'
 import type { CallState, Person } from './CallSession'
 import { layoutCall, type Rect } from './callLayout'
-import { describeProblem } from './media'
+import { describeProblems } from './media'
 import { useCallSession } from './useCallSession'
 
 /** Controls fade out after this long during a call, like the iOS call screen. */
@@ -50,6 +51,15 @@ const CONTROL_SIZE = 60
 const BAR_PADDING = 10
 
 type SheetName = 'people' | 'invite' | null
+
+/** One person's state, in the same words on their tile and in People. */
+function statusOf(p: Person): TileStatus {
+  if (p.state === 'reconnecting') return 'reconnecting'
+  if (p.link === 'failed') return 'failed'
+  if (p.link === 'reconnecting') return 'reconnecting'
+  if (p.link === 'connecting') return 'connecting'
+  return p.videoStalled ? 'paused' : 'live'
+}
 
 export default function CallView({ media }: { media: MediaState }) {
   useKeepAwake()
@@ -61,6 +71,8 @@ export default function CallView({ media }: { media: MediaState }) {
   const [pinnedId, setPinnedId] = useState<string | null>(null)
   /** Tiles switched between fill and fit by a double tap. */
   const [fitToggled, setFitToggled] = useState<ReadonlySet<string>>(new Set())
+  /** Where our floating self-view rests, so the other person's name keeps clear of it. */
+  const [pipCorner, setPipCorner] = useState<Corner>(savedCorner)
 
   useEffect(() => {
     if (!state.ended) return
@@ -80,12 +92,17 @@ export default function CallView({ media }: { media: MediaState }) {
   // A pin lasts while that person is here and there are 3 or more people.
   // (Someone who leaves and comes back has a new ID, so a stale pin never returns.)
   const pin = pinnedId && onStage.length >= 3 && onStage.some((p) => p.id === pinnedId) ? pinnedId : null
+  const solo = state.phase === 'live' && onStage.length <= 1
 
   // ---------------------------------------------------------------------
   // Controls: hidden during a call until a tap
   // ---------------------------------------------------------------------
   const autoHide =
-    state.phase === 'live' && others.some((p) => p.link === 'connected') && sheet === null && !state.mediaProblem
+    state.phase === 'live' &&
+    others.some((p) => p.link === 'connected') &&
+    sheet === null &&
+    state.mediaProblems.length === 0 &&
+    !state.switchingCamera
   const [hidden, setHidden] = useState(false)
   const [activity, setActivity] = useState(0)
   const shown = !autoHide || !hidden
@@ -191,15 +208,17 @@ export default function CallView({ media }: { media: MediaState }) {
     right: Math.max(insets.right, 12),
   }
 
-  const statusOf = (p: Person): TileStatus =>
-    p.state === 'reconnecting' || p.link === 'reconnecting'
-      ? 'reconnecting'
-      : p.link === 'connecting'
-        ? 'connecting'
-        : p.videoStalled
-          ? 'paused'
-          : 'live'
+  // The other person's name in a two-person call: above the control bar
+  // (or the home indicator), and beside our self-view when it rests below.
+  const pipWidth = landscape ? pipLong : pipShort
+  const besidePip = pipWidth + pipBounds.left + 12
+  const pairLabel = {
+    left: layout.mode === 'pair' && pipCorner === 'bottom-left' ? besidePip : side + 4,
+    right: layout.mode === 'pair' && pipCorner === 'bottom-right' ? besidePip : side + 4,
+    bottom: shown ? controlsHeight + 8 : bottomGap + 4,
+  }
 
+  // Pin is offered in the same layouts on the tiles and in People.
   const canPin = layout.mode === 'grid' || layout.mode === 'pinned'
   const tile = (p: Person | null, rect: Rect | null, size: TileSize) => {
     const id = p?.id ?? selfId
@@ -221,6 +240,9 @@ export default function CallView({ media }: { media: MediaState }) {
           micOff={isSelf ? !state.local.audio : !p.media.audio}
           cameraOff={isSelf ? !state.local.video : !p.media.video}
           status={isSelf ? 'live' : statusOf(p)}
+          onRetry={isSelf ? undefined : () => session.retryConnection(p.id)}
+          labelInsets={size === 'full' && !isSelf ? pairLabel : undefined}
+          statusTop={size === 'full' ? headerHeight + 8 : undefined}
           speaking={state.speaking.has(id)}
           fill={fill}
           size={size}
@@ -254,24 +276,31 @@ export default function CallView({ media }: { media: MediaState }) {
       </View>
 
       {layout.mode === 'pair' && state.selfId && (
-        <CornerDraggable bounds={pipBounds} width={landscape ? pipLong : pipShort} height={landscape ? pipShort : pipLong} label="Your video">
+        <CornerDraggable
+          bounds={pipBounds}
+          width={landscape ? pipLong : pipShort}
+          height={landscape ? pipShort : pipLong}
+          label="Your video"
+          onCornerChange={setPipCorner}
+        >
           {tile(self, null, 'pip')}
         </CornerDraggable>
       )}
 
       {layout.mode === 'solo' && state.phase === 'live' && (
-        <View style={styles.waiting} pointerEvents="box-none">
+        // Below the middle, so our own picture (or initials) stays in view above it.
+        <View style={[styles.waiting, { paddingBottom: controlsHeight + 16 }]} pointerEvents="box-none">
           <Glass theme={theme} style={styles.card}>
             <Text style={[type.title, styles.cardTitle]} accessibilityRole="header">
               Waiting for others
             </Text>
             {isHost ? (
               <>
-                <Text style={styles.cardText}>Share the link in a group chat. Up to {max} people can join.</Text>
+                <Text style={styles.cardText}>Share the link in a group chat or a message.</Text>
                 <Button
                   theme={theme}
                   primary
-                  title="Invite People"
+                  title={max - occupied === 1 ? 'Invite 1 more person' : `Invite up to ${Math.max(max - occupied, 1)} more people`}
                   icon={<InviteIcon color="#fff" />}
                   onPress={() => setSheet('invite')}
                 />
@@ -294,7 +323,10 @@ export default function CallView({ media }: { media: MediaState }) {
           icon={<PeopleIcon color="#fff" />}
           text={String(occupied || 1)}
         />
-        {isHost && <Pill label="Invite" onPress={() => setSheet('invite')} icon={<InviteIcon color="#fff" />} text="Invite" />}
+        {/* Alone, the waiting card has the one Invite button. */}
+        {isHost && !solo && (
+          <Pill label="Invite" onPress={() => setSheet('invite')} icon={<InviteIcon color="#fff" />} text="Invite" />
+        )}
       </Animated.View>
 
       <StatusBanners
@@ -304,6 +336,7 @@ export default function CallView({ media }: { media: MediaState }) {
         top={headerHeight}
         onRetryMedia={() => void session.retryMedia()}
         onDismissMedia={() => session.dismissMediaProblem()}
+        showProblems={sheet === null}
       />
 
       <Animated.View
@@ -321,7 +354,9 @@ export default function CallView({ media }: { media: MediaState }) {
       >
         <Glass theme={theme} style={styles.controls}>
           <Control
-            label={state.local.audio ? 'Mute' : 'Unmute'}
+            label="Microphone"
+            hint={state.local.audio ? 'Mutes your microphone.' : 'Unmutes your microphone.'}
+            on={state.local.audio}
             off={!state.local.audio}
             disabled={state.phase === 'starting'}
             onPress={() => {
@@ -332,7 +367,9 @@ export default function CallView({ media }: { media: MediaState }) {
             <MicIcon off={!state.local.audio} color={state.local.audio ? '#fff' : '#000'} size={26} />
           </Control>
           <Control
-            label={state.local.video ? 'Turn camera off' : 'Turn camera on'}
+            label="Camera"
+            hint={state.local.video ? 'Turns your camera off.' : 'Turns your camera on.'}
+            on={state.local.video}
             off={!state.local.video}
             disabled={state.phase === 'starting'}
             onPress={() => {
@@ -344,14 +381,24 @@ export default function CallView({ media }: { media: MediaState }) {
           </Control>
           {state.canFlip && (
             <Control
-              label="Switch camera"
-              disabled={!state.local.video}
+              label={state.switchingCamera ? 'Switching camera' : 'Switch camera'}
+              hint={
+                !state.local.video
+                  ? 'Turn your camera on to switch cameras.'
+                  : `Switches to your ${state.facing === 'user' ? 'back' : 'front'} camera.`
+              }
+              busy={state.switchingCamera}
+              disabled={!state.local.video || state.switchingCamera}
               onPress={() => {
                 showControls()
                 void session.flipCamera()
               }}
             >
-              <FlipCameraIcon color="#fff" size={26} />
+              {state.switchingCamera ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <FlipCameraIcon color="#fff" size={26} />
+              )}
             </Control>
           )}
           <Control label={isHost ? 'End call' : 'Leave call'} leave disabled={leaving} onPress={leave}>
@@ -365,7 +412,9 @@ export default function CallView({ media }: { media: MediaState }) {
           people={state.people}
           speaking={state.speaking}
           pin={pin}
-          canPin={onStage.length >= 3}
+          canPin={canPin}
+          statusOf={statusOf}
+          onRetry={(id) => session.retryConnection(id)}
           onPin={(id) => {
             setPinnedId(pin === id ? null : id)
             setSheet(null)
@@ -442,26 +491,38 @@ function Pill({
   )
 }
 
+/**
+ * A round control. With `on`, it is a switch (Microphone, Camera): screen
+ * readers say "on" or "off" instead of an ambiguous "selected".
+ */
 function Control({
   label,
+  hint,
+  on,
   off,
+  busy,
   leave,
   disabled,
   onPress,
   children,
 }: {
   label: string
+  hint?: string
+  on?: boolean
   off?: boolean
+  busy?: boolean
   leave?: boolean
   disabled?: boolean
   onPress: () => void
   children: ReactNode
 }) {
+  const isSwitch = on !== undefined
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={isSwitch ? 'switch' : 'button'}
       accessibilityLabel={label}
-      accessibilityState={{ disabled, selected: off }}
+      accessibilityHint={hint}
+      accessibilityState={isSwitch ? { disabled, checked: on } : { disabled, busy }}
       disabled={disabled}
       onPress={onPress}
       hitSlop={4}
@@ -483,22 +544,29 @@ function PeopleList({
   speaking,
   pin,
   canPin,
+  statusOf,
+  onRetry,
   onPin,
 }: {
   people: Person[]
   speaking: ReadonlySet<string>
   pin: string | null
   canPin: boolean
+  statusOf: (p: Person) => TileStatus
+  onRetry: (id: string) => void
   onPin: (id: string) => void
 }) {
   return (
     <View style={styles.people}>
       {people.map((p) => {
+        // The same words as on their tile.
+        const tileStatus = p.self || p.state === 'joining' ? 'live' : statusOf(p)
+        const failed = tileStatus === 'failed'
         const status =
           p.state === 'joining'
             ? 'Joining…'
-            : p.state === 'reconnecting' || p.link === 'reconnecting'
-              ? 'Reconnecting…'
+            : tileStatus !== 'live' && tileStatus !== 'paused'
+              ? STATUS_TEXT[tileStatus]
               : speaking.has(p.id)
                 ? 'Speaking'
                 : null
@@ -519,7 +587,7 @@ function PeopleList({
                   </View>
                 )}
               </View>
-              {status && <Text style={styles.personStatus}>{status}</Text>}
+              {status && <Text style={[styles.personStatus, failed && { color: theme.red }]}>{status}</Text>}
             </View>
             <View style={styles.personMedia}>
               <View accessible accessibilityLabel={p.media.audio ? 'Microphone on' : 'Muted'}>
@@ -529,6 +597,16 @@ function PeopleList({
                 <CameraIcon off={!p.media.video} color={p.media.video ? theme.label2 : theme.red} size={18} />
               </View>
             </View>
+            {failed && (
+              <Pressable
+                onPress={() => onRetry(p.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Retry connection to ${p.label}`}
+                style={({ pressed }) => [styles.pinButton, pressed && { opacity: 0.7 }]}
+              >
+                <Text style={styles.pinText}>Retry</Text>
+              </Pressable>
+            )}
             {canPin && p.state !== 'joining' && (
               <Pressable
                 onPress={() => onPin(p.id)}
@@ -555,6 +633,7 @@ function StatusBanners({
   top,
   onRetryMedia,
   onDismissMedia,
+  showProblems,
 }: {
   state: CallState
   joining: Person[]
@@ -562,6 +641,8 @@ function StatusBanners({
   top: number
   onRetryMedia: () => void
   onDismissMedia: () => void
+  /** Not while a sheet covers the screen (it would sit under it). */
+  showProblems: boolean
 }) {
   let text: string | null = null
   if (state.phase === 'starting') text = 'Starting your camera…'
@@ -570,6 +651,7 @@ function StatusBanners({
   else if (hostReconnecting) text = 'Host is reconnecting…'
   else if (joining.length === 1) text = `${joining[0].label} is joining…`
   else if (joining.length > 1) text = `${joining.length} people are joining…`
+  else if (state.switchingCamera) text = 'Switching camera…'
 
   // Brief "Alex joined" / "Alex left" notices, also read out by screen readers.
   const [dismissed, setDismissed] = useState(0)
@@ -582,7 +664,9 @@ function StatusBanners({
     return () => clearTimeout(timer)
   }, [announcement])
 
-  const problem = state.mediaProblem
+  const problems = showProblems ? state.mediaProblems : []
+  const denied = problems.some((p) => p.kind === 'denied')
+  const retryable = problems.some((p) => p.kind !== 'denied')
   return (
     <View style={[styles.banners, { top }]} pointerEvents="box-none">
       {text && <Banner text={text} busy />}
@@ -595,29 +679,36 @@ function StatusBanners({
           }
         />
       )}
-      {problem && (
+      {problems.length > 0 && (
         <Glass theme={theme} style={styles.problem}>
           <Text style={styles.problemText} accessibilityRole="alert">
-            {describeProblem(problem)}
+            {describeProblems(problems)}
           </Text>
           <View style={styles.problemActions}>
-            {problem.kind === 'denied' ? (
-              <Text style={styles.problemAction} onPress={() => void Linking.openSettings()} accessibilityRole="button">
-                Open Settings
-              </Text>
-            ) : (
-              <Text style={styles.problemAction} onPress={onRetryMedia} accessibilityRole="button">
-                Try Again
-              </Text>
+            {denied && (
+              <ProblemAction label="Open Settings" onPress={() => void Linking.openSettings()} />
             )}
-            <Text style={styles.problemAction} onPress={onDismissMedia} accessibilityRole="button">
-              Dismiss
-            </Text>
+            {retryable && (
+              <ProblemAction label={problems.length > 1 && !denied ? 'Try Both Again' : 'Try Again'} onPress={onRetryMedia} />
+            )}
+            <ProblemAction label="Dismiss" onPress={onDismissMedia} />
           </View>
         </Glass>
       )}
       {notice && <Banner key={notice.id} text={notice.text} />}
     </View>
+  )
+}
+
+function ProblemAction({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.problemButton, pressed && { opacity: 0.7 }]}
+    >
+      <Text style={styles.problemAction}>{label}</Text>
+    </Pressable>
   )
 }
 
@@ -644,11 +735,12 @@ const styles = StyleSheet.create({
   banners: { position: 'absolute', left: 12, right: 12, alignItems: 'center', gap: 8 },
   problem: { borderRadius: 18, paddingHorizontal: 16, paddingVertical: 12, gap: 8, maxWidth: 480 },
   problemText: { color: theme.label, fontSize: 15, textAlign: 'center' },
-  problemActions: { flexDirection: 'row', justifyContent: 'center', gap: 24 },
-  problemAction: { color: theme.blue, fontSize: 15, fontWeight: '600', paddingVertical: 4 },
+  problemActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 8 },
+  problemButton: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
+  problemAction: { color: theme.blue, fontSize: 15, fontWeight: '600' },
   waiting: {
     ...StyleSheet.absoluteFill,
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     padding: 20,
   },
@@ -678,7 +770,15 @@ const styles = StyleSheet.create({
   you: { color: theme.label2, fontWeight: '400' },
   personStatus: { color: theme.label2, fontSize: 13 },
   personMedia: { flexDirection: 'row', gap: 8 },
-  pinButton: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.fill },
+  pinButton: {
+    minWidth: 60,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.fill,
+  },
   pinText: { color: theme.blue, fontSize: 14, fontWeight: '600' },
   hostBadge: { backgroundColor: 'rgba(255,255,255,0.85)', borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   hostText: { color: '#000', fontSize: 10, fontWeight: '700', letterSpacing: 0.4 },

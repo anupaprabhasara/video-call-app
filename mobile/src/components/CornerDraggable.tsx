@@ -7,7 +7,7 @@ import * as SecureStore from 'expo-secure-store'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Animated, PanResponder, StyleSheet } from 'react-native'
 
-type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+export type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
 const STORAGE_KEY = 'vc_pip_corner'
 const CORNERS: Corner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
@@ -34,7 +34,7 @@ export interface Bounds {
   right: number
 }
 
-function savedCorner(): Corner {
+export function savedCorner(): Corner {
   try {
     const value = SecureStore.getItem(STORAGE_KEY) as Corner | null
     return value && CORNERS.includes(value) ? value : 'bottom-right'
@@ -51,15 +51,19 @@ export function CornerDraggable({
   width,
   height,
   label,
+  onCornerChange,
   children,
 }: {
   bounds: Bounds
   width: number
   height: number
   label: string
+  /** The corner it rests in, so captions underneath can make room for it. */
+  onCornerChange?: (corner: Corner) => void
   children: ReactNode
 }) {
   const [corner, setCorner] = useState(savedCorner)
+  useEffect(() => onCornerChange?.(corner), [corner, onCornerChange])
   const limits = useMemo(
     () => ({
       minX: bounds.left,
