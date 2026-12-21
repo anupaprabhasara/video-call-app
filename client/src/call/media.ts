@@ -1,6 +1,7 @@
 // Camera and microphone: opening them, explaining failures, and handing the
 // tracks from the start/join screen's preview to the call without asking again.
 import type { MediaState } from '../protocol.ts'
+import { savedFacing } from '../session.ts'
 
 export type Facing = 'user' | 'environment'
 export type Device = 'camera' | 'microphone'
@@ -86,7 +87,9 @@ export async function openCamera(constraints: MediaTrackConstraints = { facingMo
  * other. Never opens a device the user switched off.
  */
 export async function openDevices(want: MediaState): Promise<{ tracks: LocalTracks; problems: MediaProblem[] }> {
-  const tracks: LocalTracks = { audio: null, video: null, facing: 'user' }
+  // The side chosen last time (phones): ideal, so a computer's only camera still opens.
+  const facing = savedFacing.get()
+  const tracks: LocalTracks = { audio: null, video: null, facing }
   const problems: MediaProblem[] = []
   if (!want.audio && !want.video) return { tracks, problems }
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -98,7 +101,7 @@ export async function openDevices(want: MediaState): Promise<{ tracks: LocalTrac
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: AUDIO,
-        video: { ...VIDEO, facingMode: 'user' },
+        video: { ...VIDEO, facingMode: facing },
       })
       tracks.audio = stream.getAudioTracks()[0] ?? null
       tracks.video = stream.getVideoTracks()[0] ?? null
@@ -116,7 +119,7 @@ export async function openDevices(want: MediaState): Promise<{ tracks: LocalTrac
   }
   if (want.video) {
     try {
-      tracks.video = await openCamera()
+      tracks.video = await openCamera({ facingMode: facing })
     } catch (error) {
       problems.push((error as MediaError).problem)
     }
@@ -144,6 +147,33 @@ export function describeProblem({ device, kind }: MediaProblem): string {
     case 'failed':
       return `Your ${name} could not start. Please try again.`
   }
+}
+
+/**
+ * One message for one or both devices. When both fail the same way it says so
+ * once ("No camera or microphone found…"), so the same advice is never repeated.
+ */
+export function describeProblems(problems: readonly MediaProblem[]): string {
+  if (problems.length <= 1) return problems[0] ? describeProblem(problems[0]) : ''
+  const [a, b] = problems
+  if (a.kind !== b.kind) return `${describeProblem(a)} ${describeProblem(b)}`
+  switch (a.kind) {
+    case 'denied':
+      return 'Access to your camera and microphone is blocked. Allow them in your browser’s site settings, then try again.'
+    case 'missing':
+      return 'No camera or microphone found. Connect a device and try again.'
+    case 'busy':
+      return 'Your camera and microphone are being used by another app. Close it and try again.'
+    case 'insecure':
+      return 'The camera and microphone need a secure connection. Open this page over HTTPS.'
+    case 'failed':
+      return 'Your camera and microphone could not start. Please try again.'
+  }
+}
+
+/** Whether pressing "Try again" can help, or only a change outside the page can. */
+export function retryHelps(problems: readonly MediaProblem[]): boolean {
+  return problems.some((p) => p.kind !== 'insecure')
 }
 
 /**

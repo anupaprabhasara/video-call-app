@@ -1,9 +1,10 @@
 import { type FormEvent, useCallback, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { api, errorCode, newRequestId } from '../api.ts'
+import { describeProblems } from '../call/media.ts'
 import { usePreview } from '../call/usePreview.ts'
 import { Card, Loading } from '../components/Card.tsx'
-import { MediaPreview } from '../components/MediaPreview.tsx'
+import { DeviceRow, DeviceSetupSheet } from '../components/MediaPreview.tsx'
 import { NameField } from '../components/NameField.tsx'
 import { nameProblem, normalizeDisplayName } from '../names.ts'
 import type { InviteCheckResponse } from '../protocol.ts'
@@ -132,6 +133,9 @@ function JoinForm({ token, max, onFailure }: { token: string; max: number; onFai
   const [nameError, setNameError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [setupOpen, setSetupOpen] = useState(false)
+  /** A device failed when joining: explained here, and pressing again joins without it. */
+  const [deviceNote, setDeviceNote] = useState(false)
   const attempt = useRef<{ id: string; cancelled: boolean } | null>(null)
 
   async function submit(event: FormEvent) {
@@ -139,20 +143,22 @@ function JoinForm({ token, max, onFailure }: { token: string; max: number; onFai
     if (busy) return
     const problem = nameProblem(name)
     setNameError(problem)
-    if (problem) return
+    if (problem) return document.getElementById('display-name')?.focus()
     setError(null)
     setBusy(true)
     const current = { id: newRequestId(), cancelled: false }
     attempt.current = current
 
-    if (!(await preview.ensure())) {
+    const ready = await preview.ensure()
+    if (current.cancelled) return
+    if (!ready) {
+      setDeviceNote(true)
       setBusy(false)
       return
     }
-    if (current.cancelled) return
     const displayName = normalizeDisplayName(name)!
     try {
-      const auth = await api.join({ token, displayName, requestId: current.id, media: preview.choice })
+      const auth = await api.join({ token, displayName, requestId: current.id, media: preview.joinMedia })
       if (current.cancelled) {
         void api.release(auth.token)
         return
@@ -194,16 +200,22 @@ function JoinForm({ token, max, onFailure }: { token: string; max: number; onFai
     <Card title="Join Call">
       <form onSubmit={submit} className="form" noValidate>
         <NameField value={name} onChange={(v) => (setName(v), setNameError(null))} error={nameError} autoFocus={!name} />
-        <MediaPreview preview={preview} name={name} />
+        <DeviceRow preview={preview} onOpen={() => setSetupOpen(true)} />
+        {deviceNote && preview.problems.length > 0 && !busy && (
+          <p className="error" role="alert">
+            {describeProblems(preview.problems)} Press Join Call again to join without it.
+          </p>
+        )}
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
-        <button type="submit" className="button primary" disabled={busy}>
+        <button type="submit" className="button primary" aria-disabled={busy || undefined}>
           {busy ? (
             <>
-              <span className="spinner small light" aria-hidden="true" /> Joining…
+              <span className="spinner small light" aria-hidden="true" />{' '}
+              {preview.pending ? 'Waiting for permission…' : 'Joining…'}
             </>
           ) : (
             'Join Call'
@@ -215,12 +227,14 @@ function JoinForm({ token, max, onFailure }: { token: string; max: number; onFai
             className="link-button cancel"
             onClick={() => {
               if (attempt.current) attempt.current.cancelled = true
+              if (preview.pending) preview.release()
               setBusy(false)
             }}
           >
             Cancel
           </button>
         )}
+        <DeviceSetupSheet preview={preview} open={setupOpen} onClose={() => setSetupOpen(false)} />
       </form>
     </Card>
   )

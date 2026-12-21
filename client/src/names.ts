@@ -1,7 +1,12 @@
 // Display-name helpers for the UI (the rules themselves are in protocol.ts).
-import { NAME_MAX_LENGTH, normalizeDisplayName } from './protocol.ts'
+import { countGraphemes, NAME_MAX_LENGTH, normalizeDisplayName } from './protocol.ts'
 
 export { NAME_MAX_LENGTH, normalizeDisplayName }
+
+/** Visible characters as the server counts them (after trimming and collapsing spaces). */
+export function nameLength(value: string): number {
+  return countGraphemes(value.normalize('NFC').replace(/\s+/gu, ' ').trim())
+}
 
 function graphemes(text: string): string[] {
   if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
@@ -29,7 +34,7 @@ export function avatarHue(id: string): number {
 export function nameProblem(value: string): string | null {
   if (!value.trim()) return 'Enter your name.'
   if (normalizeDisplayName(value) === null) {
-    return graphemes(value.trim()).length > NAME_MAX_LENGTH
+    return nameLength(value) > NAME_MAX_LENGTH
       ? `Use at most ${NAME_MAX_LENGTH} characters.`
       : 'Use letters, numbers or emoji.'
   }

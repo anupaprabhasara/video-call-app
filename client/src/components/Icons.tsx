@@ -144,3 +144,13 @@ export function ChevronIcon({ open }: { open?: boolean }) {
     </Icon>
   )
 }
+
+/** An X: close a sheet or dialog. */
+export function CloseIcon() {
+  return (
+    <Icon width="18" height="18">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </Icon>
+  )
+}
+

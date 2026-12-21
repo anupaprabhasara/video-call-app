@@ -1,13 +1,13 @@
-import { type CSSProperties, type ReactNode, type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { api } from '../api.ts'
 import type { CallState, Person } from '../call/CallSession.ts'
 import { layoutCall, type Rect } from '../call/callLayout.ts'
-import { describeProblem } from '../call/media.ts'
+import { describeProblems, type MediaProblem } from '../call/media.ts'
 import { useCallSession } from '../call/useCallSession.ts'
 import { useWakeLock } from '../call/useWakeLock.ts'
 import { Card, Loading } from '../components/Card.tsx'
-import { CornerDraggable } from '../components/CornerDraggable.tsx'
+import { type Corner, CornerDraggable, savedCorner } from '../components/CornerDraggable.tsx'
 import {
   CameraIcon,
   FlipCameraIcon,
@@ -18,7 +18,7 @@ import {
 } from '../components/Icons.tsx'
 import { InvitePanel } from '../components/InvitePanel.tsx'
 import { Sheet } from '../components/Sheet.tsx'
-import { RemoteAudio, type TileStatus, VideoTile } from '../components/VideoTile.tsx'
+import { RemoteAudio, STATUS_TEXT, type TileStatus, VideoTile } from '../components/VideoTile.tsx'
 import { useViewport } from '../hooks/useViewport.ts'
 import { avatarHue, initials } from '../names.ts'
 import type { MediaState } from '../protocol.ts'
@@ -64,8 +64,16 @@ function Call({ media }: { media: MediaState }) {
   const [pinnedId, setPinnedId] = useState<string | null>(null)
   /** Tiles switched between fill and fit by a double tap. */
   const [fitToggled, setFitToggled] = useState<ReadonlySet<string>>(new Set())
-  const [audioBlocked, setAudioBlocked] = useState(false)
+  /** The browser refused to start remote sound or video without a tap. */
+  const [blocked, setBlocked] = useState({ audio: false, video: false })
+  const onAudioBlocked = useCallback(() => setBlocked((b) => (b.audio ? b : { ...b, audio: true })), [])
+  const onVideoBlocked = useCallback(() => setBlocked((b) => (b.video ? b : { ...b, video: true })), [])
   const [controlsFocused, setControlsFocused] = useState(false)
+  /** Where the floating self-view rests (two people), so the other person's name avoids it. */
+  const [pipCorner, setPipCorner] = useState<Corner>(savedCorner)
+  const peopleButton = useRef<HTMLButtonElement>(null)
+  const micButton = useRef<HTMLButtonElement>(null)
+  const cameraButton = useRef<HTMLButtonElement>(null)
   useWakeLock(!state.ended)
 
   useEffect(() => {
@@ -86,14 +94,21 @@ function Call({ media }: { media: MediaState }) {
   // A pin lasts while that person is here and there are 3 or more people.
   const pin = pinnedId && onStage.length >= 3 && onStage.some((p) => p.id === pinnedId) ? pinnedId : null
   useEffect(() => {
-    if (pinnedId && !onStage.some((p) => p.id === pinnedId)) setPinnedId(null)
+    if (!pinnedId || onStage.some((p) => p.id === pinnedId)) return
+    setPinnedId(null)
+    // Their tile (and its Unpin button) went away with them: keep keyboard focus somewhere useful.
+    if (document.activeElement === document.body) peopleButton.current?.focus()
   }, [pinnedId, onStage])
 
   // ---------------------------------------------------------------------
   // Controls: hidden during a call until a tap, mouse move or key press
   // ---------------------------------------------------------------------
   const autoHide =
-    state.phase === 'live' && others.some((p) => p.link === 'connected') && sheet === null && !controlsFocused
+    state.phase === 'live' &&
+    others.some((p) => p.link === 'connected') &&
+    sheet === null &&
+    !controlsFocused &&
+    state.mediaProblems.length === 0
   const [controlsShown, setControlsShown] = useState(true)
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const showControls = useCallback(() => {
@@ -157,14 +172,7 @@ function Call({ media }: { media: MediaState }) {
   const ids = state.selfId ? onStage.map((p) => p.id) : [selfId]
   const layout = layoutCall({ ids, selfId, pinnedId: pin, screen, area, gap })
 
-  const statusOf = (p: Person): TileStatus =>
-    p.state === 'reconnecting' || p.link === 'reconnecting'
-      ? 'reconnecting'
-      : p.link === 'connecting'
-        ? 'connecting'
-        : p.videoStalled
-          ? 'paused'
-          : 'live'
+  const pinAvailable = layout.mode === 'grid' || layout.mode === 'pinned'
 
   const selfTile = (rect: Rect | null, size: 'full' | 'grid' | 'thumb' | 'pip') => (
     <VideoTile
@@ -183,7 +191,7 @@ function Call({ media }: { media: MediaState }) {
       fit={fitToggled.has(selfId) ? 'contain' : 'cover'}
       size={size}
       pinned={pin === selfId}
-      onTogglePin={layout.mode === 'grid' || layout.mode === 'pinned' ? () => setPinnedId(pin === selfId ? null : selfId) : undefined}
+      onTogglePin={pinAvailable ? () => setPinnedId(pin === selfId ? null : selfId) : undefined}
       className={size === 'pip' ? 'tile-pip' : 'tile-placed'}
       style={rect ? rectStyle(rect) : undefined}
     />
@@ -201,10 +209,25 @@ function Call({ media }: { media: MediaState }) {
   }
 
   const occupied = state.people.length
+  const max = limits?.maxParticipants ?? 6
+  const placesLeft = Math.max(0, max - Math.max(occupied, 1))
+  const solo = layout.mode === 'solo' && state.phase === 'live'
+
+  /** After a device message goes away, focus the control it was about (not the page). */
+  function focusDevice(device: MediaProblem['device']) {
+    showControls()
+    requestAnimationFrame(() => (device === 'camera' ? cameraButton : micButton).current?.focus())
+  }
 
   return (
     <main
-      className={`call mode-${layout.mode} ${shown ? '' : 'controls-hidden'}`}
+      className={[
+        'call',
+        `mode-${layout.mode}`,
+        shown ? '' : 'controls-hidden',
+        layout.mode === 'pair' ? `pip-at-${pipCorner}` : '',
+        solo ? 'solo-waiting' : '',
+      ].join(' ')}
       onPointerMove={(e) => e.pointerType === 'mouse' && showControls()}
       style={{ '--controls-height': `${controlsHeight}px`, '--header-height': `${headerHeight}px` } as CSSProperties}
     >
@@ -239,7 +262,9 @@ function Call({ media }: { media: MediaState }) {
                     fit={fit}
                     size={size}
                     pinned={pin === p.id}
-                    onTogglePin={layout.mode === 'pair' ? undefined : () => setPinnedId(pin === p.id ? null : p.id)}
+                    onTogglePin={pinAvailable ? () => setPinnedId(pin === p.id ? null : p.id) : undefined}
+                    onRetry={() => session.retryConnection(p.id)}
+                    onVideoBlocked={onVideoBlocked}
                     className="tile-placed"
                     style={rectStyle(rect)}
                   />
@@ -248,18 +273,26 @@ function Call({ media }: { media: MediaState }) {
         </div>
 
         {layout.mode === 'pair' && state.selfId && (
-          <CornerDraggable label="Your video">{selfTile(null, 'pip')}</CornerDraggable>
+          <CornerDraggable label="Your video" onCornerChange={setPipCorner}>
+            {selfTile(null, 'pip')}
+          </CornerDraggable>
         )}
 
-        {layout.mode === 'solo' && state.phase === 'live' && (
-          <div className="waiting">
+        {solo && (
+          // Camera off: one centered stack with your initials. Camera on: low, clear of your face.
+          <div className={`waiting ${state.local.video ? 'with-video' : ''}`}>
             <div className="waiting-card">
+              {!state.local.video && self && (
+                <span className="avatar" style={{ '--hue': avatarHue(self.id) } as CSSProperties} aria-hidden="true">
+                  {initials(self.name)}
+                </span>
+              )}
               <p className="waiting-title">Waiting for others</p>
               {isHost ? (
                 <>
-                  <p className="hint">Share the link in a group chat. Up to {limits?.maxParticipants ?? 6} people can join.</p>
+                  <p className="hint">Share the link in a group chat or a message.</p>
                   <button type="button" className="button primary" onClick={() => setSheet('invite')}>
-                    <InviteIcon /> Invite People
+                    <InviteIcon /> {placesLeft === 1 ? 'Invite 1 more person' : `Invite up to ${placesLeft} more people`}
                   </button>
                 </>
               ) : (
@@ -272,6 +305,7 @@ function Call({ media }: { media: MediaState }) {
 
       <header className="call-header">
         <button
+          ref={peopleButton}
           type="button"
           className="pill"
           onClick={() => setSheet('people')}
@@ -282,7 +316,8 @@ function Call({ media }: { media: MediaState }) {
           <PeopleIcon />
           <span aria-hidden="true">{occupied || 1}</span>
         </button>
-        {isHost && (
+        {/* Alone, the waiting card holds the one invite action; after that, it lives here. */}
+        {isHost && !solo && (
           <button type="button" className="pill" onClick={() => setSheet('invite')} aria-haspopup="dialog">
             <InviteIcon /> Invite
           </button>
@@ -293,30 +328,36 @@ function Call({ media }: { media: MediaState }) {
         state={state}
         joining={joining}
         hostReconnecting={!isHost && host?.state === 'reconnecting'}
-        onRetryMedia={() => void session.retryMedia()}
-        onDismissMedia={() => session.dismissMediaProblem()}
-      >
-        <Announcer state={state} />
-      </StatusBanners>
+        // Hidden under a sheet rather than half-covered by it; back when the sheet closes.
+        showProblems={sheet === null}
+        onRetryMedia={() => {
+          const device = state.mediaProblems.length === 1 ? state.mediaProblems[0].device : 'microphone'
+          void session.retryMedia().then(() => focusDevice(device))
+        }}
+        onDismissMedia={() => {
+          const device = state.mediaProblems.length === 1 ? state.mediaProblems[0].device : 'microphone'
+          session.dismissMediaProblem()
+          focusDevice(device)
+        }}
+      />
+      <Announcer state={state} />
 
       {/* Each other person's sound, exactly once, whatever their tile is doing. */}
       <div hidden>
-        {others.map(
-          (p) => p.audioStream && <RemoteAudio key={p.id} stream={p.audioStream} onBlocked={() => setAudioBlocked(true)} />,
-        )}
+        {others.map((p) => p.audioStream && <RemoteAudio key={p.id} stream={p.audioStream} onBlocked={onAudioBlocked} />)}
       </div>
-      {audioBlocked && (
+      {(blocked.audio || blocked.video) && (
         <button
           type="button"
           className="button unblock"
           onClick={() => {
-            for (const audio of document.querySelectorAll<HTMLAudioElement>('audio[data-remote-audio]')) {
-              void audio.play().catch(() => {})
+            for (const media of document.querySelectorAll<HTMLMediaElement>('audio[data-remote-audio], video[data-remote-video]')) {
+              if (media.paused) void media.play().catch(() => {})
             }
-            setAudioBlocked(false)
+            setBlocked({ audio: false, video: false })
           }}
         >
-          Tap to turn on sound
+          {blocked.audio ? 'Tap to turn on sound' : 'Tap to show video'}
         </button>
       )}
 
@@ -328,38 +369,50 @@ function Call({ media }: { media: MediaState }) {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setControlsFocused(false)
         }}
       >
+        {/* One pattern for both devices: a switch named after the device, on or off. */}
         <button
+          ref={micButton}
           type="button"
+          role="switch"
           className={`control ${state.local.audio ? '' : 'off'}`}
           onClick={() => void session.toggleAudio()}
           disabled={state.phase === 'starting'}
-          aria-pressed={!state.local.audio}
-          aria-label="Mute"
-          title={state.local.audio ? 'Mute' : 'Unmute'}
+          aria-checked={state.local.audio}
+          aria-label="Microphone"
+          title={state.local.audio ? 'Microphone on: tap to mute' : 'Muted: tap to unmute'}
         >
           <MicIcon off={!state.local.audio} />
         </button>
         <button
+          ref={cameraButton}
           type="button"
+          role="switch"
           className={`control ${state.local.video ? '' : 'off'}`}
           onClick={() => void session.toggleVideo()}
           disabled={state.phase === 'starting'}
-          aria-pressed={!state.local.video}
-          aria-label="Camera off"
-          title={state.local.video ? 'Turn camera off' : 'Turn camera on'}
+          aria-checked={state.local.video}
+          aria-label="Camera"
+          title={state.local.video ? 'Camera on: tap to turn off' : 'Camera off: tap to turn on'}
         >
           <CameraIcon off={!state.local.video} />
         </button>
         {state.canFlip && (
           <button
             type="button"
-            className="control"
+            className="control flip"
             onClick={() => void session.flipCamera()}
             disabled={!state.local.video}
+            // Busy, not disabled, while switching: focus stays put and a second tap does nothing.
+            aria-disabled={state.switchingCamera || undefined}
+            aria-busy={state.switchingCamera || undefined}
             aria-label="Switch camera"
-            title="Switch camera"
+            aria-describedby={state.local.video ? undefined : 'flip-hint'}
+            title={state.local.video ? 'Switch camera' : 'Turn on your camera to switch it'}
           >
-            <FlipCameraIcon />
+            {state.switchingCamera ? <span className="spinner small light" aria-hidden="true" /> : <FlipCameraIcon />}
+            <span id="flip-hint" hidden>
+              Turn on your camera to switch it.
+            </span>
           </button>
         )}
         <button
@@ -379,11 +432,12 @@ function Call({ media }: { media: MediaState }) {
           people={state.people}
           speaking={state.speaking}
           pin={pin}
-          canPin={onStage.length >= 3}
+          canPin={pinAvailable}
           onPin={(id) => {
             setPinnedId(pin === id ? null : id)
             setSheet(null)
           }}
+          onRetry={(id) => session.retryConnection(id)}
         />
         {isHost && (
           <button type="button" className="button" onClick={() => setSheet('invite')}>
@@ -394,11 +448,18 @@ function Call({ media }: { media: MediaState }) {
 
       {isHost && (
         <Sheet open={sheet === 'invite'} onClose={() => setSheet(null)} title="Invite People" anchor="center">
-          <InvitePanel occupied={occupied} max={limits?.maxParticipants ?? 6} />
+          <InvitePanel occupied={occupied} max={max} />
         </Sheet>
       )}
 
-      <Sheet open={sheet === 'end'} onClose={() => setSheet(null)} title="End call for everyone?" anchor="center" role="alertdialog">
+      <Sheet
+        open={sheet === 'end'}
+        onClose={() => setSheet(null)}
+        title="End call for everyone?"
+        anchor="center"
+        role="alertdialog"
+        closeButton={false}
+      >
         <p className="hint">Everyone in this call will be disconnected. Other calls are not affected.</p>
         <div className="confirm-actions">
           <button type="button" className="button" onClick={() => setSheet(null)} autoFocus>
@@ -417,24 +478,44 @@ function rectStyle(rect: Rect): CSSProperties {
   return { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.width, height: rect.height }
 }
 
+/**
+ * What we receive from someone, separate from what they chose to send (their
+ * mic and camera icons): a camera that is "on" for them can still be "Connecting…" here.
+ */
+function statusOf(p: Person): TileStatus {
+  if (p.state === 'reconnecting') return 'reconnecting'
+  switch (p.link) {
+    case 'failed':
+      return 'failed'
+    case 'reconnecting':
+      return 'reconnecting'
+    case 'connecting':
+      return 'connecting'
+    default:
+      return p.videoStalled ? 'paused' : 'live'
+  }
+}
+
 function PeopleList({
   people,
   speaking,
   pin,
   canPin,
   onPin,
+  onRetry,
 }: {
   people: Person[]
   speaking: ReadonlySet<string>
   pin: string | null
   canPin: boolean
   onPin: (id: string) => void
+  onRetry: (id: string) => void
 }) {
   return (
     <ul className="people-list">
       {people.map((p) => {
-        const status =
-          p.state === 'joining' ? 'Joining…' : p.state === 'reconnecting' || p.link === 'reconnecting' ? 'Reconnecting…' : null
+        const tile = p.self ? 'live' : statusOf(p)
+        const status = p.state === 'joining' ? 'Joining…' : tile !== 'live' ? STATUS_TEXT[tile] : null
         return (
           <li key={p.id}>
             <span className="avatar small" style={{ '--hue': avatarHue(p.id) } as CSSProperties} aria-hidden="true">
@@ -447,17 +528,22 @@ function PeopleList({
                 {p.role === 'host' && <span className="host-badge">Host</span>}
               </span>
               {(status || speaking.has(p.id)) && (
-                <span className="person-status">{status ?? 'Speaking'}</span>
+                <span className={`person-status ${tile === 'failed' ? 'failed' : ''}`}>{status ?? 'Speaking'}</span>
               )}
             </span>
             <span className="person-media">
-              <span className={p.media.audio ? '' : 'off'} role="img" aria-label={p.media.audio ? 'Microphone on' : 'Muted'}>
+              <span className={p.media.audio ? '' : 'off'} role="img" aria-label={p.media.audio ? 'Microphone on' : 'Microphone off'}>
                 <MicIcon off={!p.media.audio} />
               </span>
               <span className={p.media.video ? '' : 'off'} role="img" aria-label={p.media.video ? 'Camera on' : 'Camera off'}>
                 <CameraIcon off={!p.media.video} />
               </span>
             </span>
+            {tile === 'failed' && p.state === 'connected' && (
+              <button type="button" className="button small" onClick={() => onRetry(p.id)}>
+                Retry<span className="sr-only"> connection to {p.label}</span>
+              </button>
+            )}
             {canPin && p.state !== 'joining' && (
               <button type="button" className="button small" onClick={() => onPin(p.id)} aria-pressed={pin === p.id}>
                 {pin === p.id ? 'Unpin' : 'Pin'}
@@ -475,16 +561,16 @@ function StatusBanners({
   state,
   joining,
   hostReconnecting,
+  showProblems,
   onRetryMedia,
   onDismissMedia,
-  children,
 }: {
   state: CallState
   joining: Person[]
   hostReconnecting: boolean
+  showProblems: boolean
   onRetryMedia: () => void
   onDismissMedia: () => void
-  children: ReactNode
 }) {
   let text: string | null = null
   if (state.phase === 'starting') text = 'Starting your camera…'
@@ -493,6 +579,7 @@ function StatusBanners({
   else if (hostReconnecting) text = 'Host is reconnecting…'
   else if (joining.length === 1) text = `${joining[0].label} is joining…`
   else if (joining.length > 1) text = `${joining.length} people are joining…`
+  else if (state.switchingCamera) text = 'Switching camera…'
 
   return (
     <div className="banners">
@@ -509,12 +596,12 @@ function StatusBanners({
             : 'Weak connection: video quality is reduced to keep audio clear.'}
         </div>
       )}
-      {state.mediaProblem && (
+      {showProblems && state.mediaProblems.length > 0 && (
         <div className="banner problem" role="alert">
-          <span>{describeProblem(state.mediaProblem)}</span>
+          <span>{describeProblems(state.mediaProblems)}</span>
           <span className="banner-actions">
             <button type="button" className="link-button" onClick={onRetryMedia}>
-              Try again
+              {state.mediaProblems.length > 1 ? 'Try both again' : 'Try again'}
             </button>
             <button type="button" className="link-button" onClick={onDismissMedia}>
               Dismiss
@@ -522,7 +609,6 @@ function StatusBanners({
           </span>
         </div>
       )}
-      {children}
     </div>
   )
 }

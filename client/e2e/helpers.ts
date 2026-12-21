@@ -43,7 +43,8 @@ export async function startCall(person: Person, password = PASSWORD) {
 export async function inviteLink(host: Person): Promise<string> {
   const { page } = host
   await showControls(page)
-  await page.getByRole('button', { name: 'Invite', exact: true }).click()
+  // Alone: the waiting card's "Invite up to 5 more people"; later, the header's Invite.
+  await page.getByRole('button', { name: /^Invite( up to \d+ more people| 1 more person)?$/ }).first().click()
   const field = page.getByLabel('Invite link')
   await expect(field).toHaveValue(/\/join\//)
   const url = await field.inputValue()

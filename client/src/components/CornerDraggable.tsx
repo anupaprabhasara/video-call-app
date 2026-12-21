@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react'
 
-type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+export type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 
 const STORAGE_KEY = 'vc_pip_corner'
 const CORNERS: Corner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
@@ -32,7 +32,7 @@ interface Drag {
   moved: boolean
 }
 
-function savedCorner(): Corner {
+export function savedCorner(): Corner {
   try {
     const value = localStorage.getItem(STORAGE_KEY) as Corner | null
     return value && CORNERS.includes(value) ? value : 'bottom-right'
@@ -53,8 +53,18 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
  * the drag ends for any reason (release, cancel, lost capture, app switch,
  * rotation), so the box cannot get stranded off-screen.
  */
-export function CornerDraggable({ label, children }: { label: string; children: ReactNode }) {
+export function CornerDraggable({
+  label,
+  children,
+  onCornerChange,
+}: {
+  label: string
+  children: ReactNode
+  /** The corner it rests in, so captions underneath can make room for it. */
+  onCornerChange?: (corner: Corner) => void
+}) {
   const [corner, setCorner] = useState(savedCorner)
+  useEffect(() => onCornerChange?.(corner), [corner, onCornerChange])
   const ref = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   /** A drag just ended: swallow the click that follows so it is not a tap. */
