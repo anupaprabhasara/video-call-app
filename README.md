@@ -256,7 +256,7 @@ cd client
 npx tsc -b                                    # app, config and e2e type checks
 VITE_API_URL=http://localhost:3199 npm run build
 npx playwright install chromium               # once
-npx playwright test                           # browser tests, ~3 minutes
+npx playwright test                           # browser tests, ~6 minutes
 
 cd mobile
 npm run typecheck && npm run lint && npx expo-doctor
@@ -275,6 +275,20 @@ What the suites cover:
   name rules, joining muted with the camera off, pinning; layouts at 320 and 390 px phones, phone
   landscape, tablet and desktop in light and dark; keyboard use; reduced motion.
   `SHOTS_DIR=/some/folder npx playwright test` also saves screenshots.
+- **Receiving and stalled links** (`e2e/receive.spec.ts`): a host with no camera or microphone
+  still sees and hears two guests; one pair whose network path is blocked (its ICE candidates
+  dropped in the test) ends in "Can't connect" on the tile and in People instead of "Connecting…"
+  forever, the other pairs are untouched, and Retry connects it once the path is back.
+- **Camera switching** (`e2e/camera.spec.ts`): two simulated cameras (FRONT red, REAR blue,
+  injected by the test only) on the sending side; every receiver checks the colour it gets.
+  Ten switches with two people, then one switch seen by all five receivers in a six-person call;
+  only the front preview is mirrored; one camera open at a time; audio keeps flowing. Also: the
+  lens chosen in the preview is kept after joining, camera off and leaving win over a slow switch,
+  a peer joining mid-switch gets the new lens, a failed switch stays on (or returns to) the old
+  lens or shows the camera as off with Try again, and a reload or reconnect keeps the lens.
+- **Self-view and names** (`e2e/pip.spec.ts`): in every corner, with the controls shown and
+  hidden, at 320×568, 390×844, 844×390 and 1366×936, the floating self-view never overlaps the
+  other person's name or Host badge (short, 32-character and duplicate names, also after 2 → 5 → 2).
 - **Real media** (`e2e/media.spec.ts`): every call runs in its own Chromium with its own synthetic
   camera (a solid color per call, with noise so encoding costs as much as a real camera) and
   microphone (a beeping tone at a pitch per call). It checks that everyone sees every other
@@ -292,8 +306,8 @@ What the suites cover:
   not real networks. On an 8-core laptop one full call holds 15 fps; three full calls at once
   saturate the CPU (frame rates drop to 6–10 fps) while every check still passes.
 
-Not covered by automated tests: the mobile app on real phones, TURN relaying, and real-world
-networks. See the checklist in [Limitations](#limitations-and-trade-offs).
+Not covered by automated tests: the mobile app on real phones (including switching between real
+front and back cameras), TURN relaying, and real-world networks. See the checklist in [Limitations](#limitations-and-trade-offs).
 
 ## Deploy
 
@@ -652,8 +666,10 @@ The mesh remains the right choice for three calls of six.
   Wait, or restart the server (which ends every call).
 - **"This page is out of date" / "Update needed"**: the web page or app is older than the server.
   Reload the page, or install the new app version.
-- **Someone stays on "Connecting…"** while others are fine: those two devices cannot reach each
-  other directly. Check that `STUN_URLS` is set, and add a TURN server for strict networks.
+- **Someone shows "Can't connect"** (after "Connecting…" for about 30 seconds) while others are
+  fine: those two devices cannot reach each other directly. The app retries on its own twice, then
+  offers Retry on their tile and in People. Check that `STUN_URLS` is set, and add a TURN server
+  for strict networks.
 - **Camera does not start on a phone in development**: browsers require `https://` (or
   `localhost`) for camera access.
 - **Invite links open in the browser instead of the Android app**: see
