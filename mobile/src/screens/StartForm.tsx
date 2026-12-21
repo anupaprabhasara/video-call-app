@@ -27,7 +27,8 @@ export default function StartForm({ theme, onRoomsFull }: { theme: Theme; onRoom
   const attempt = useRef<{ id: string; cancelled: boolean } | null>(null)
 
   async function submit() {
-    if (busy || !password) return
+    if (busy) return
+    if (!password) return setError('Enter the host password.')
     const problem = nameProblem(name)
     setNameError(problem)
     if (problem) return
@@ -135,9 +136,8 @@ export default function StartForm({ theme, onRoomsFull }: { theme: Theme; onRoom
       <Button
         theme={theme}
         primary
-        title={busy ? 'Starting call…' : 'Start Call'}
+        title={busy ? (preview.busy ? 'Waiting for permission…' : 'Starting call…') : 'Start Call'}
         busy={busy}
-        disabled={!password}
         onPress={() => void submit()}
       />
       {busy && <Button theme={theme} title="Cancel" onPress={cancel} />}

@@ -3,12 +3,13 @@
 // call after admission (or stopped). The system permission prompts appear only
 // after a button press, never on their own.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MediaStream } from 'react-native-webrtc'
+import { mediaDevices, MediaStream } from 'react-native-webrtc'
 import type { MediaState } from '../protocol'
-import { savedMediaChoice } from '../session'
+import { savedFacing, savedMediaChoice } from '../session'
 import {
   alreadyAllowed,
   disposeTrack,
+  type Facing,
   type LocalTracks,
   type MediaProblem,
   openCamera,
@@ -27,6 +28,14 @@ export interface Preview {
   active: boolean
   problems: MediaProblem[]
   busy: boolean
+  /** The camera side in use (or to be used): the preview is mirrored only for the front camera. */
+  facing: Facing
+  /** More than one camera: offer Switch camera. */
+  canFlip: boolean
+  /** A camera switch is in progress. */
+  switching: boolean
+  /** Front ↔ back. The side is kept for the call. False if the other camera would not open. */
+  flip(): Promise<boolean>
   /** Ask for the chosen devices now (a button press). */
   start(): Promise<void>
   toggle(kind: 'audio' | 'video'): Promise<void>
@@ -38,14 +47,18 @@ export interface Preview {
   release(): void
 }
 
-const EMPTY: LocalTracks = { audio: null, video: null, facing: 'user' }
+const empty = (): LocalTracks => ({ audio: null, video: null, facing: savedFacing.get() })
 
 export function usePreview(): Preview {
   const [choice, setChoice] = useState<MediaState>(savedMediaChoice.get)
-  const [tracks, setTracks] = useState<LocalTracks>(EMPTY)
+  const [tracks, setTracks] = useState<LocalTracks>(empty)
   const [problems, setProblems] = useState<MediaProblem[]>([])
   const [busy, setBusy] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const [canFlip, setCanFlip] = useState(false)
   const latest = useRef(tracks)
+  /** The choice right now, for requests that finish after it changed. */
+  const chosen = useRef(choice)
   const handedOff = useRef(false)
   const unmounted = useRef(false)
 
@@ -60,6 +73,7 @@ export function usePreview(): Preview {
   }, [])
 
   const remember = useCallback((next: MediaState) => {
+    chosen.current = next
     setChoice(next)
     savedMediaChoice.set(next)
   }, [])
@@ -70,16 +84,22 @@ export function usePreview(): Preview {
       const current = latest.current
       const missing = { audio: want.audio && !current.audio, video: want.video && !current.video }
       const { tracks: opened, problems: failed } = await openDevices(missing)
+      // Turned off while the system was asking: never switch it on anyway.
+      const now = chosen.current
+      if (!now.audio) disposeTrack(opened.audio)
+      if (!now.video) disposeTrack(opened.video)
+      const before = latest.current
       update({
-        audio: current.audio ?? opened.audio,
-        video: current.video ?? opened.video,
-        facing: current.facing,
+        audio: before.audio ?? (now.audio ? opened.audio : null),
+        video: before.video ?? (now.video ? opened.video : null),
+        facing: before.video ? before.facing : opened.facing,
       })
+      const stillWanted = failed.filter((p) => (p.device === 'camera' ? now.video : now.audio))
       if (!unmounted.current) {
-        setProblems(failed)
+        setProblems(stillWanted)
         setBusy(false)
       }
-      return failed.length === 0
+      return stillWanted.length === 0
     },
     [update],
   )
@@ -98,6 +118,21 @@ export function usePreview(): Preview {
       cancelled = true
     }
   }, [open])
+
+  // Phones list their cameras without asking for permission.
+  useEffect(() => {
+    let cancelled = false
+    void mediaDevices
+      .enumerateDevices()
+      .then((devices) => {
+        const cameras = (devices as { kind?: string }[]).filter((d) => d.kind === 'videoinput').length
+        if (!cancelled) setCanFlip(cameras > 1)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Leaving the screen without joining releases the devices.
   useEffect(() => {
@@ -122,10 +157,12 @@ export function usePreview(): Preview {
       if (latest.current.audio || latest.current.video) {
         setBusy(true)
         try {
-          const track = kind === 'audio' ? await openMicrophone() : await openCamera()
-          update({ ...latest.current, [kind]: track })
+          const track = kind === 'audio' ? await openMicrophone() : await openCamera(latest.current.facing)
+          if (!chosen.current[kind]) disposeTrack(track) // turned off again meanwhile
+          else update({ ...latest.current, [kind]: track })
         } catch (error) {
-          if (!unmounted.current) setProblems([(error as { problem: MediaProblem }).problem])
+          const problem = (error as { problem: MediaProblem }).problem
+          if (!unmounted.current) setProblems((list) => [...list.filter((p) => p.device !== problem.device), problem])
         } finally {
           if (!unmounted.current) setBusy(false)
         }
@@ -133,6 +170,24 @@ export function usePreview(): Preview {
     },
     [choice, remember, update],
   )
+
+  const flip = useCallback(async () => {
+    const track = latest.current.video
+    if (!track || switching) return false
+    const facing: Facing = latest.current.facing === 'user' ? 'environment' : 'user'
+    setSwitching(true)
+    try {
+      await track.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: facing })
+      if (latest.current.video !== track) return true // turned off meanwhile
+      savedFacing.set(facing)
+      update({ ...latest.current, facing })
+      return true
+    } catch {
+      return false // still on the camera we had
+    } finally {
+      if (!unmounted.current) setSwitching(false)
+    }
+  }, [switching, update])
 
   const ensure = useCallback(async () => {
     const ok = await open(choice)
@@ -162,6 +217,10 @@ export function usePreview(): Preview {
     active: tracks.audio !== null || tracks.video !== null,
     problems,
     busy,
+    facing: tracks.facing,
+    canFlip,
+    switching,
+    flip,
     start: () => open(choice).then(() => {}),
     toggle,
     ensure,
@@ -171,7 +230,7 @@ export function usePreview(): Preview {
     },
     release() {
       stopTracks(latest.current)
-      update(EMPTY)
+      update(empty())
     },
   }
 }
