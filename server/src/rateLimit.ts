@@ -1,6 +1,6 @@
 // Fixed-window, in-memory limiter for the login and join endpoints.
-// Only failed attempts count, so it stops password/token guessing without
-// ever blocking people who log in successfully. Besides the per-IP limit there
+// Only failed attempts count (the caller picks which statuses), so it stops
+// password/token guessing without ever blocking people who log in successfully. Besides the per-IP limit there
 // is a site-wide cap, so guessing from many IPs at once is stopped as well.
 import type { RequestHandler } from 'express'
 import type { ApiError } from './protocol.ts'
@@ -14,6 +14,7 @@ export function rateLimit({
   windowMs,
   maxFailures,
   maxGlobalFailures,
+  counts = (status) => status >= 400,
   log = () => {},
 }: {
   windowMs: number
@@ -21,6 +22,8 @@ export function rateLimit({
   maxFailures: number
   /** Failed attempts allowed from everyone together per window. */
   maxGlobalFailures: number
+  /** Which response statuses count as a failed attempt. */
+  counts?: (status: number) => boolean
   log?: (message: string) => void
 }): RequestHandler {
   const failures = new Map<string, Window>()
@@ -43,7 +46,7 @@ export function rateLimit({
     if (entry && entry.resetAt > now && entry.count >= maxFailures) return blocked(res, entry.resetAt, now)
 
     res.on('finish', () => {
-      if (res.statusCode < 400) return
+      if (!counts(res.statusCode)) return
       const at = Date.now()
       const current = failures.get(key)
       if (current && current.resetAt > at) current.count++

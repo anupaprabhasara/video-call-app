@@ -11,6 +11,10 @@ export interface Config {
   graceMs: number
   /** How long a new participant has to connect after logging in or joining (camera prompt, etc.). */
   joinTimeoutMs: number
+  /** Calls that can run at the same time (each started by its own host login). */
+  maxRooms: number
+  /** People per call, host included. Media is a full mesh, so this stays small. */
+  maxParticipants: number
   /** STUN/TURN servers handed to the browsers. Empty works on localhost and LAN. */
   iceServers: IceServer[]
   /**
@@ -39,6 +43,15 @@ function positive(env: NodeJS.ProcessEnv, name: string, fallback: number): numbe
   const value = Number(raw)
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(`${name} must be a positive number, got "${raw}".`)
+  }
+  return value
+}
+
+/** A whole number within [min, max], so a typo cannot silently raise a limit. */
+function bounded(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+  const value = positive(env, name, fallback)
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number from ${min} to ${max}, got ${value}.`)
   }
   return value
 }
@@ -101,6 +114,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     inviteTtlMs: positive(env, 'INVITE_TTL_MINUTES', 15) * 60_000,
     graceMs: positive(env, 'GRACE_SECONDS', 30) * 1000,
     joinTimeoutMs: positive(env, 'JOIN_TIMEOUT_SECONDS', 120) * 1000,
+    maxRooms: bounded(env, 'MAX_CALLS', 3, 1, 10),
+    // Every device sends its video to everyone else (mesh): beyond 6 people,
+    // phones run out of upload bandwidth and battery. A bigger call needs an SFU.
+    maxParticipants: bounded(env, 'MAX_PEOPLE_PER_CALL', 6, 2, 6),
     iceServers: iceServersFromEnv(env),
     allowedOrigins: originsFromEnv(env),
     trustProxy: trustProxyFromEnv(env.TRUST_PROXY),

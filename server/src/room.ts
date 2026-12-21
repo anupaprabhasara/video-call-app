@@ -1,20 +1,35 @@
-// The single call "room": at most one host and one guest.
+// One call: a host and up to (maxParticipants - 1) guests.
 //
-// All the rules live here, independent of HTTP and WebSockets so they can be
-// unit-tested with fake timers:
-//   - only one host at a time; anyone else is told the site is at capacity
-//   - only the host can create an invite; an invite is single-use and expires
-//   - a slot is held for a grace period when its connection drops (page refresh),
-//     and released when the grace period runs out
-//   - when the host leaves, the guest is removed and any invite is cancelled
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+// Rules for a single room, independent of HTTP and WebSockets so they can be
+// unit-tested with fake timers (the cross-room rules live in registry.ts):
+//   - a seat is `reserved` from admission until its first connection, then
+//     `connected`, and `reconnecting` while its connection is down. Every one
+//     of those counts as occupied; a released seat is gone from the room.
+//   - a reserved seat that never connects is released after joinTimeoutMs; a
+//     dropped one after graceMs. Leaving releases it at once.
+//   - releasing the host's seat (leave = "End call", or a timeout) closes the
+//     room for everyone; a guest's seat only removes that guest.
+//   - one reusable invite per room. Only an explicit replace rotates it.
+//   - signaling goes to exactly one other person in the same room, and only
+//     between the current connection generations of both.
+//
+// Everything here is synchronous: a capacity check and the reservation it
+// allows can never be interleaved with another request.
 import {
   CloseCode,
   type IceServer,
+  type LeaveReason,
+  type Limits,
+  type MediaState,
+  type Participant,
   type Role,
+  type RoomEndReason,
   type ServerMessage,
   type SignalData,
+  type SignalErrorCode,
+  PROTOCOL_VERSION,
 } from './protocol.ts'
+import { newSecret, newId } from './secrets.ts'
 
 /** A live WebSocket, abstracted so tests can use a fake. */
 export interface Connection {
@@ -22,258 +37,323 @@ export interface Connection {
   close(code: number, reason: string): void
 }
 
-interface Participant {
-  role: Role
-  sessionId: string
+export type SeatState = 'reserved' | 'connected' | 'reconnecting'
+
+export interface Seat {
+  readonly id: string
+  readonly role: Role
+  readonly name: string
+  readonly label: string
+  /** Number in "Alex (2)"; 1 for the first person with a name. */
+  readonly nameNumber: number
+  readonly order: number
+  /** Secret: proves the bearer holds this seat. Never sent to anyone else. */
+  readonly sessionToken: string
+  state: SeatState
+  media: MediaState
+  generation: number
+  /** App instance of the current generation (see ClientMessage auth.instance). */
+  instance: string | null
   connection: Connection | null
-  /** Has connected at least once (so a missing connection means "dropped", not "joining"). */
-  everConnected: boolean
-  /** Releases the slot if no connection arrives in time. Null while connected. */
-  releaseTimer: ReturnType<typeof setTimeout> | null
+  timer: ReturnType<typeof setTimeout> | null
+  released: boolean
 }
 
-interface Invite {
+export interface Invite {
   token: string
   expiresAt: number
 }
 
 export interface RoomOptions {
-  hostPassword: string
   inviteTtlMs: number
-  /** How long a slot is held after its connection drops. */
   graceMs: number
-  /** How long a new participant has to open their first connection (camera prompt, etc.). */
   joinTimeoutMs: number
   iceServers: IceServer[]
-  log?: (message: string) => void
+  limits: Limits
+  log: (message: string) => void
 }
 
-export type LoginResult =
-  { ok: true; sessionId: string } | { ok: false; error: 'invalid_password' | 'capacity_full' }
-
-export type InviteResult =
-  | { ok: true; token: string; expiresAt: number }
-  | { ok: false; error: 'not_host' | 'capacity_full' }
-
-export type JoinResult =
-  { ok: true; sessionId: string } | { ok: false; error: 'invalid_invite' | 'capacity_full' }
-
-function digest(value: string): Buffer {
-  return createHash('sha256').update(value).digest()
+export interface RoomHooks {
+  /** A seat left the room (any reason): drop it from the session index. */
+  onSeatReleased(room: Room, seat: Seat): void
+  /** The invite changed or went away: update the invite index. */
+  onInviteChanged(room: Room, previous: Invite | null, next: Invite | null): void
+  /** The room closed: drop it from the registry. */
+  onClosed(room: Room): void
 }
 
-/** Constant-time string comparison (hashing first makes the lengths equal). */
-function safeEqual(a: string, b: string): boolean {
-  return timingSafeEqual(digest(a), digest(b))
-}
+export type RelayResult = 'ok' | 'ignored' | SignalErrorCode
 
-function newSecret(): string {
-  return randomBytes(32).toString('base64url')
-}
+const nameKey = (name: string) => name.normalize('NFKC').toLocaleLowerCase()
 
 export class Room {
-  #host: Participant | null = null
-  #guest: Participant | null = null
-  #invite: Invite | null = null
+  readonly id = newId()
+  readonly #seats = new Map<string, Seat>()
   readonly #options: RoomOptions
-  readonly #log: (message: string) => void
+  readonly #hooks: RoomHooks
+  #hostId = ''
+  #invite: Invite | null = null
+  #nextOrder = 1
+  #closed = false
 
-  constructor(options: RoomOptions) {
+  constructor(options: RoomOptions, hooks: RoomHooks) {
     this.#options = options
-    this.#log = options.log ?? (() => {})
+    this.#hooks = hooks
   }
 
   // -------------------------------------------------------------------------
   // Queries
   // -------------------------------------------------------------------------
 
-  get hostSlotFree(): boolean {
-    return this.#host === null
+  get closed(): boolean {
+    return this.#closed
   }
 
-  get guestSlotFree(): boolean {
-    return this.#guest === null
+  /** Occupied seats: reserved, connected and reconnecting. */
+  get occupied(): number {
+    return this.#seats.size
   }
 
-  roleOf(sessionId: string | undefined): Role | null {
-    return this.#find(sessionId)?.role ?? null
+  get seatsLeft(): number {
+    return Math.max(0, this.#options.limits.maxParticipants - this.#seats.size)
   }
 
-  isInviteValid(token: string): boolean {
-    const invite = this.#invite
-    return (
-      invite !== null &&
-      this.#guest === null &&
-      Date.now() < invite.expiresAt &&
-      safeEqual(invite.token, token)
-    )
+  get host(): Seat | null {
+    return this.#seats.get(this.#hostId) ?? null
+  }
+
+  /** New guests are admitted only while the host's connection is up. */
+  get admitting(): boolean {
+    return this.host?.state === 'connected'
+  }
+
+  get invite(): Invite | null {
+    return this.#invite
+  }
+
+  seat(id: string): Seat | null {
+    return this.#seats.get(id) ?? null
+  }
+
+  get seats(): Seat[] {
+    return [...this.#seats.values()]
+  }
+
+  roster(): Participant[] {
+    return this.seats.map(describe)
   }
 
   // -------------------------------------------------------------------------
-  // HTTP-driven actions
+  // Admission (capacity is checked by the registry first)
   // -------------------------------------------------------------------------
 
-  loginHost(password: string): LoginResult {
-    // Capacity is checked first: while a host is present, nobody can even try passwords.
-    if (this.#host) return { ok: false, error: 'capacity_full' }
-    if (!safeEqual(password, this.#options.hostPassword)) {
-      return { ok: false, error: 'invalid_password' }
+  /** Adds a seat in the `reserved` state. The first seat added is the host. */
+  admit(role: Role, name: string, media: MediaState): Seat {
+    if (this.#closed) throw new Error('room is closed')
+    const key = nameKey(name)
+    const taken = new Set(this.seats.filter((s) => nameKey(s.name) === key).map((s) => s.nameNumber))
+    let nameNumber = 1
+    while (taken.has(nameNumber)) nameNumber++
+
+    const seat: Seat = {
+      id: newId(),
+      role,
+      name,
+      label: nameNumber === 1 ? name : `${name} (${nameNumber})`,
+      nameNumber,
+      order: this.#nextOrder++,
+      sessionToken: newSecret(),
+      state: 'reserved',
+      media: { ...media },
+      generation: 0,
+      instance: null,
+      connection: null,
+      timer: null,
+      released: false,
     }
-    this.#host = this.#createParticipant('host')
-    this.#log('host logged in')
-    return { ok: true, sessionId: this.#host.sessionId }
+    if (role === 'host') this.#hostId = seat.id
+    this.#seats.set(seat.id, seat)
+    this.#startTimer(seat, this.#options.joinTimeoutMs)
+    this.#broadcast({ type: 'participant-joining', participant: describe(seat) }, seat)
+    return seat
   }
 
-  createInvite(sessionId: string | undefined): InviteResult {
-    if (!this.#host || this.#find(sessionId) !== this.#host) return { ok: false, error: 'not_host' }
-    if (this.#guest) return { ok: false, error: 'capacity_full' }
-    // A new invite replaces any previous one, so only the latest link works.
-    this.#invite = { token: newSecret(), expiresAt: Date.now() + this.#options.inviteTtlMs }
-    this.#log('invite created')
-    return { ok: true, ...this.#invite }
-  }
-
-  joinWithInvite(token: string): JoinResult {
-    if (this.#guest) return { ok: false, error: 'capacity_full' }
-    if (!this.isInviteValid(token)) return { ok: false, error: 'invalid_invite' }
-    this.#invite = null // single-use
-    this.#guest = this.#createParticipant('guest')
-    this.#host?.connection?.send({ type: 'peer-joining' })
-    this.#log('guest joined')
-    return { ok: true, sessionId: this.#guest.sessionId }
-  }
-
-  /** Leave voluntarily. Returns false if the session was not in the call. */
-  leave(sessionId: string | undefined): boolean {
-    const participant = this.#find(sessionId)
-    if (!participant) return false
-    this.#release(participant, 'left')
-    return true
+  /**
+   * The room's reusable invite. Returns the current one while it is valid, or a
+   * new one if there is none, it expired, or `replace` is set (the old link
+   * stops working; people already in the call stay).
+   */
+  issueInvite(replace: boolean, now = Date.now()): Invite {
+    const current = this.#invite
+    if (current && !replace && now < current.expiresAt) return current
+    const next = { token: newSecret(), expiresAt: now + this.#options.inviteTtlMs }
+    this.#invite = next
+    this.#hooks.onInviteChanged(this, current, next)
+    this.#options.log(`room ${this.id}: invite ${replace && current ? 'replaced' : 'created'}`)
+    return next
   }
 
   // -------------------------------------------------------------------------
-  // WebSocket-driven actions
+  // Connections
   // -------------------------------------------------------------------------
 
-  connect(sessionId: string | undefined, connection: Connection): void {
-    const participant = this.#find(sessionId)
-    if (!participant) {
+  /**
+   * A socket authenticated as `seat`. The newest socket always wins: an older
+   * one (another tab, a dead connection) is closed. A new app instance starts
+   * a new generation; the same instance coming back resumes the old one.
+   */
+  connect(seat: Seat, connection: Connection, instance: string, media: MediaState): void {
+    if (seat.released || this.#closed) {
       connection.close(CloseCode.NotInCall, 'not in call')
       return
     }
+    const previous = seat.connection
+    const firstConnection = seat.state === 'reserved'
+    const resumed = !firstConnection && seat.instance === instance
+    if (!resumed) {
+      seat.generation++
+      seat.instance = instance
+    }
+    seat.connection = connection
+    seat.state = 'connected'
+    seat.media = { ...media }
+    this.#clearTimer(seat)
+    if (previous && previous !== connection) {
+      previous.close(CloseCode.Replaced, 'opened in another tab')
+    }
 
-    // The same person opened the call in another tab: the newest tab wins.
-    participant.connection?.close(CloseCode.Replaced, 'opened in another tab')
-    participant.connection = connection
-    participant.everConnected = true
-    this.#clearReleaseTimer(participant)
-
-    const other = this.#other(participant)
     connection.send({
       type: 'welcome',
-      role: participant.role,
+      protocol: PROTOCOL_VERSION,
+      roomId: this.id,
+      selfId: seat.id,
+      hostId: this.#hostId,
+      participants: this.roster(),
+      limits: this.#options.limits,
       iceServers: this.#options.iceServers,
-      // Lets a reconnecting browser catch up on anything it missed while offline.
-      peer: !other
-        ? 'absent'
-        : other.connection
-          ? 'connected'
-          : other.everConnected
-            ? 'disconnected'
-            : 'joining',
+      resumed,
     })
-
-    if (other?.connection) {
-      // Both are here: tell both sides to (re)build the peer connection.
-      other.connection.send({ type: 'peer-ready' })
-      connection.send({ type: 'peer-ready' })
+    this.#broadcast(
+      { type: resumed ? 'participant-resumed' : 'participant-ready', participant: describe(seat) },
+      seat,
+    )
+    if (firstConnection) {
+      this.#options.log(`room ${this.id}: ${seat.role} connected (${this.occupied}/${this.#options.limits.maxParticipants})`)
     }
   }
 
-  disconnect(sessionId: string | undefined, connection: Connection): void {
-    const participant = this.#find(sessionId)
-    // Ignore stale sockets, e.g. one that was replaced by a newer tab.
-    if (!participant || participant.connection !== connection) return
-
-    participant.connection = null
-    this.#startReleaseTimer(participant, this.#options.graceMs)
-    this.#other(participant)?.connection?.send({ type: 'peer-disconnected' })
-    this.#log(`${participant.role} disconnected, holding slot for ${this.#options.graceMs} ms`)
+  /** A socket closed. Stale sockets (already replaced) are ignored. */
+  disconnect(seat: Seat, connection: Connection): void {
+    if (seat.released || seat.connection !== connection) return
+    seat.connection = null
+    seat.state = 'reconnecting'
+    this.#startTimer(seat, this.#options.graceMs)
+    this.#broadcast({ type: 'participant-reconnecting', participantId: seat.id }, seat)
+    this.#options.log(`room ${this.id}: ${seat.role} disconnected, holding seat for ${this.#options.graceMs} ms`)
   }
 
-  /** Forward a WebRTC signaling payload to the other person. */
-  relay(sessionId: string | undefined, connection: Connection, data: SignalData): void {
-    const participant = this.#find(sessionId)
-    if (!participant || participant.connection !== connection) return
-    this.#other(participant)?.connection?.send({ type: 'signal', data })
+  /** Forward one WebRTC message to exactly one other person in this room. */
+  relay(seat: Seat, connection: Connection, to: string, toGeneration: number, data: SignalData): RelayResult {
+    if (seat.released || seat.connection !== connection) return 'ignored'
+    const target = this.#seats.get(to)
+    if (!target || target === seat) return 'unknown_recipient'
+    if (!target.connection) return 'ignored' // reconnecting: they rebuild or resume when back
+    if (target.generation !== toGeneration) return 'stale_generation'
+    target.connection.send({ type: 'signal', from: seat.id, fromGeneration: seat.generation, data })
+    return 'ok'
   }
 
-  /** Cancel all timers (server shutdown, tests). */
-  dispose(): void {
-    for (const participant of [this.#host, this.#guest]) {
-      if (participant) this.#clearReleaseTimer(participant)
+  /** The seat's own mic/camera state changed. */
+  setMedia(seat: Seat, connection: Connection, media: MediaState): void {
+    if (seat.released || seat.connection !== connection) return
+    if (seat.media.audio === media.audio && seat.media.video === media.video) return
+    seat.media = { ...media }
+    this.#broadcast({ type: 'participant-media', participantId: seat.id, media: seat.media }, seat)
+  }
+
+  // -------------------------------------------------------------------------
+  // Leaving
+  // -------------------------------------------------------------------------
+
+  /** Removes one seat. The host's seat takes the whole room with it. */
+  release(seat: Seat, reason: LeaveReason): void {
+    if (seat.released || this.#seats.get(seat.id) !== seat) return
+    if (seat.role === 'host') {
+      this.close(reason === 'left' ? 'host-ended' : 'host-timeout')
+      return
     }
+    this.#remove(seat)
+    seat.connection?.close(CloseCode.NotInCall, reason)
+    seat.connection = null
+    this.#broadcast({ type: 'participant-left', participantId: seat.id, reason })
+    this.#options.log(`room ${this.id}: guest ${reason === 'left' ? 'left' : 'timed out'} (${this.occupied}/${this.#options.limits.maxParticipants})`)
+  }
+
+  /** Ends the call for everyone. Safe to call more than once. */
+  close(reason: RoomEndReason): void {
+    if (this.#closed) return
+    this.#closed = true
+    const invite = this.#invite
+    this.#invite = null
+    if (invite) this.#hooks.onInviteChanged(this, invite, null)
+    for (const seat of this.seats) {
+      this.#remove(seat)
+      const connection = seat.connection
+      seat.connection = null
+      if (!connection) continue
+      if (seat.role === 'host' && reason === 'host-ended') {
+        connection.close(CloseCode.NotInCall, 'left') // the host asked for this
+      } else {
+        connection.send({ type: 'room-ended', reason })
+        connection.close(CloseCode.SessionEnded, 'call ended')
+      }
+    }
+    this.#hooks.onClosed(this)
+    this.#options.log(`room ${this.id}: closed (${reason})`)
   }
 
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
 
-  #find(sessionId: string | undefined): Participant | null {
-    if (!sessionId) return null
-    for (const participant of [this.#host, this.#guest]) {
-      if (participant && safeEqual(participant.sessionId, sessionId)) return participant
+  #remove(seat: Seat): void {
+    this.#clearTimer(seat)
+    seat.released = true
+    this.#seats.delete(seat.id)
+    this.#hooks.onSeatReleased(this, seat)
+  }
+
+  #broadcast(message: ServerMessage, except?: Seat): void {
+    for (const seat of this.#seats.values()) {
+      if (seat !== except) seat.connection?.send(message)
     }
-    return null
   }
 
-  #other(participant: Participant): Participant | null {
-    return participant === this.#host ? this.#guest : this.#host
+  #startTimer(seat: Seat, ms: number): void {
+    this.#clearTimer(seat)
+    seat.timer = setTimeout(() => {
+      seat.timer = null
+      this.release(seat, 'timeout')
+    }, ms)
+    seat.timer.unref?.()
   }
 
-  #createParticipant(role: Role): Participant {
-    const participant: Participant = {
-      role,
-      sessionId: newSecret(),
-      connection: null,
-      everConnected: false,
-      releaseTimer: null,
-    }
-    this.#startReleaseTimer(participant, this.#options.joinTimeoutMs)
-    return participant
+  #clearTimer(seat: Seat): void {
+    if (seat.timer) clearTimeout(seat.timer)
+    seat.timer = null
   }
+}
 
-  #startReleaseTimer(participant: Participant, ms: number): void {
-    this.#clearReleaseTimer(participant)
-    participant.releaseTimer = setTimeout(() => this.#release(participant, 'timed out'), ms)
-    participant.releaseTimer.unref?.()
-  }
-
-  #clearReleaseTimer(participant: Participant): void {
-    if (participant.releaseTimer) clearTimeout(participant.releaseTimer)
-    participant.releaseTimer = null
-  }
-
-  #release(participant: Participant, why: string): void {
-    this.#clearReleaseTimer(participant)
-
-    if (participant === this.#host) {
-      this.#host = null
-      this.#invite = null
-      participant.connection?.close(CloseCode.NotInCall, 'left')
-      // The session ends with the host: remove the guest too.
-      const guest = this.#guest
-      if (guest) {
-        this.#guest = null
-        this.#clearReleaseTimer(guest)
-        guest.connection?.close(CloseCode.SessionEnded, 'host ended the call')
-      }
-      this.#log(`host ${why}, session ended`)
-    } else if (participant === this.#guest) {
-      this.#guest = null
-      participant.connection?.close(CloseCode.NotInCall, 'left')
-      this.#host?.connection?.send({ type: 'peer-left' })
-      this.#log(`guest ${why}`)
-    }
+/** What everyone in the room may know about a seat. Never the session token. */
+function describe(seat: Seat): Participant {
+  return {
+    id: seat.id,
+    name: seat.name,
+    label: seat.label,
+    role: seat.role,
+    state: seat.state === 'reserved' ? 'joining' : seat.state,
+    media: { ...seat.media },
+    generation: seat.generation,
+    order: seat.order,
   }
 }

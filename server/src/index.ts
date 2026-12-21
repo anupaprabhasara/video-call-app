@@ -26,6 +26,7 @@ const app = createApp(config, log)
 
 app.server.listen(config.port, () => {
   log(`Server listening on http://localhost:${config.port}`)
+  log(`Limits: ${config.maxRooms} calls at a time, ${config.maxParticipants} people per call (host included).`)
   log(
     config.allowedOrigins.length
       ? `Frontends allowed (CORS_ORIGINS): ${config.allowedOrigins.join(', ')}`

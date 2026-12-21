@@ -1,19 +1,40 @@
-// HTTP API: login, invites, join, leave. The frontend is deployed separately.
+// HTTP API: login (start a call), invites, join, leave. The frontend is deployed separately.
 import express, { type NextFunction, type Request, type Response } from 'express'
 import type { Config } from './config.ts'
-import type {
-  ApiError,
-  ApiErrorCode,
-  AuthResponse,
-  InviteCheckResponse,
-  InviteResponse,
-  SessionResponse,
+import {
+  type ApiError,
+  type ApiErrorCode,
+  type AuthResponse,
+  type InviteCheckResponse,
+  type InviteResponse,
+  PROTOCOL_HEADER,
+  PROTOCOL_VERSION,
+  type SessionResponse,
 } from './protocol.ts'
 import { rateLimit } from './rateLimit.ts'
-import type { Room } from './room.ts'
+import type { RoomRegistry } from './registry.ts'
+
+/** HTTP status for each error code. */
+const STATUS: Record<ApiErrorCode, number> = {
+  invalid_password: 401,
+  rooms_full: 409,
+  room_full: 409,
+  invalid_name: 400,
+  invalid_invite: 410,
+  host_reconnecting: 409,
+  not_host: 403,
+  not_in_call: 404,
+  session_expired: 401,
+  already_in_call: 409,
+  upgrade_required: 426,
+  too_many_attempts: 429,
+  bad_request: 400,
+  not_found: 404,
+  capacity_full: 409,
+}
 
 export function createHttpApp(
-  room: Room,
+  registry: RoomRegistry,
   config: Config,
   log: (message: string) => void,
 ): express.Express {
@@ -30,10 +51,13 @@ export function createHttpApp(
     res.setHeader('Cache-Control', 'no-store')
     next()
   })
+  // Only guessing counts: a wrong password (401) or a wrong invite (410). Full
+  // calls, invalid names and successes never do, so busy calls cannot lock people out.
   const authAttempts = rateLimit({
     windowMs: 15 * 60_000,
     maxFailures: 10,
     maxGlobalFailures: 200,
+    counts: (status) => status === 401 || status === 410,
     log,
   })
 
@@ -52,64 +76,72 @@ export function createHttpApp(
     })
   })
 
+  // Answers version 1 apps too (they read only role and hostSlotFree), so they
+  // can show their start screen; their login then fails with upgrade_required.
   api.get('/session', (req, res) => {
-    res.json({
-      role: room.roleOf(sessionOf(req)),
-      hostSlotFree: room.hostSlotFree,
-    } satisfies SessionResponse)
+    res.json(registry.session(sessionOf(req)) satisfies SessionResponse)
   })
 
-  api.post('/login', authAttempts, (req, res) => {
-    const password: unknown = req.body?.password
-    if (typeof password !== 'string') return fail(res, 400, 'bad_request')
-
-    const result = room.loginHost(password)
-    if (!result.ok) return fail(res, result.error === 'capacity_full' ? 409 : 401, result.error)
-    res.json({ role: 'host', token: result.sessionId } satisfies AuthResponse)
+  api.post('/login', requireCurrentVersion, authAttempts, (req, res) => {
+    const body = req.body ?? {}
+    const result = registry.login(
+      {
+        password: body.password,
+        displayName: body.displayName,
+        requestId: body.requestId,
+        media: body.media,
+      },
+      sessionOf(req),
+    )
+    if (!result.ok) return fail(res, result.error)
+    res.json(result.value satisfies AuthResponse)
   })
 
-  api.post('/invite', (req, res) => {
-    const result = room.createInvite(sessionOf(req))
-    if (!result.ok) return fail(res, result.error === 'not_host' ? 403 : 409, result.error)
-    res.json({ token: result.token, expiresAt: result.expiresAt } satisfies InviteResponse)
+  api.post('/invite', requireCurrentVersion, (req, res) => {
+    const result = registry.invite(sessionOf(req), req.body?.replace === true)
+    if (!result.ok) return fail(res, result.error)
+    res.json(result.value satisfies InviteResponse)
   })
 
   api.get('/invite/:token', (req, res) => {
-    const valid = room.isInviteValid(req.params.token)
-    res.json({
-      valid,
-      // A guest already in the call means the link was used (single-use).
-      ...(valid ? {} : { reason: room.guestSlotFree ? 'invalid_invite' : 'capacity_full' }),
-    } satisfies InviteCheckResponse)
-  })
-
-  api.post('/join', authAttempts, (req, res) => {
-    // Already in the call (e.g. the host opened their own link): nothing to do.
-    const sessionId = sessionOf(req)
-    const existing = room.roleOf(sessionId)
-    if (existing && sessionId) {
-      return res.json({ role: existing, token: sessionId } satisfies AuthResponse)
+    if (!isCurrentVersion(req)) {
+      return res.json({ valid: false, reason: 'upgrade_required' } satisfies InviteCheckResponse)
     }
-
-    const token: unknown = req.body?.token
-    if (typeof token !== 'string') return fail(res, 400, 'bad_request')
-
-    const result = room.joinWithInvite(token)
-    if (!result.ok) return fail(res, result.error === 'capacity_full' ? 409 : 410, result.error)
-    res.json({ role: 'guest', token: result.sessionId } satisfies AuthResponse)
+    res.json(registry.checkInvite(req.params.token, sessionOf(req)) satisfies InviteCheckResponse)
   })
 
+  api.post('/join', requireCurrentVersion, authAttempts, (req, res) => {
+    const body = req.body ?? {}
+    const result = registry.join(
+      { token: body.token, displayName: body.displayName, requestId: body.requestId, media: body.media },
+      sessionOf(req),
+    )
+    if (!result.ok) return fail(res, result.error)
+    res.json(result.value satisfies AuthResponse)
+  })
+
+  // Guests leave their seat; for the host this ends the call for everyone.
   api.post('/leave', (req, res) => {
-    if (!room.leave(sessionOf(req))) return fail(res, 404, 'not_in_call')
+    if (!registry.leave(sessionOf(req))) return fail(res, 'not_in_call')
     res.status(204).end()
   })
 
   app.use('/api', api)
   app.use((_req, res) => {
-    fail(res, 404, 'not_found')
+    fail(res, 'not_found')
   })
   app.use(errorHandler)
   return app
+}
+
+function isCurrentVersion(req: Request): boolean {
+  return req.get(PROTOCOL_HEADER) === String(PROTOCOL_VERSION)
+}
+
+/** Old (or newer) apps are refused before anything is reserved, with a clear code. */
+function requireCurrentVersion(req: Request, res: Response, next: NextFunction): void {
+  if (isCurrentVersion(req)) return next()
+  fail(res, 'upgrade_required')
 }
 
 /**
@@ -120,11 +152,11 @@ function errorHandler(error: unknown, _req: Request, res: Response, next: NextFu
   if (res.headersSent) return next(error)
   const status = (error as { status?: number }).status
   if (typeof status === 'number' && status >= 400 && status < 500) {
-    fail(res, status, 'bad_request')
+    res.status(status).json({ error: 'bad_request' } satisfies ApiError)
     return
   }
   console.error(error)
-  fail(res, 500, 'bad_request')
+  res.status(500).json({ error: 'bad_request' } satisfies ApiError)
 }
 
 /** The session token from `Authorization: Bearer <token>`. */
@@ -143,7 +175,7 @@ function cors(allowedOrigins: string[], log: (message: string) => void) {
     const origin = req.headers.origin
     if (origin && allowedOrigins.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin)
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+      res.setHeader('Access-Control-Allow-Headers', `Authorization, Content-Type, ${PROTOCOL_HEADER}`)
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST')
       res.setHeader('Access-Control-Max-Age', '600')
     } else if (origin && !reported.has(origin) && reported.size < 50) {
@@ -160,8 +192,8 @@ function cors(allowedOrigins: string[], log: (message: string) => void) {
   }
 }
 
-function fail(res: Response, status: number, error: ApiErrorCode) {
-  return res.status(status).json({ error } satisfies ApiError)
+function fail(res: Response, error: ApiErrorCode) {
+  return res.status(STATUS[error]).json({ error } satisfies ApiError)
 }
 
 /** JSON-only API: nothing here may be rendered as a page or framed. */
